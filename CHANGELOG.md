@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.1.2
+
+### Added
+
+- Updates. Koi looks for a new release at startup and once a day and tells
+  you about each version once. It downloads the update, checks it against the
+  release's checksums and installs it when you restart or quit Koi. Check by
+  hand from the app menu, or turn automatic checks off in the settings.
+
 ## 0.1.1
 
 ### Added
