@@ -33,6 +33,11 @@ impl AppPaths {
         self.root.join("state.json")
     }
 
+    /// Where the release `version` is downloaded and unpacked.
+    pub fn update_dir(&self, version: &str) -> PathBuf {
+        self.root.join("updates").join(version)
+    }
+
     pub fn settings_file(&self) -> PathBuf {
         self.root.join("settings.json")
     }

@@ -28,6 +28,10 @@ zh-CN = "设置…"
 en = "Background Services"
 zh-CN = "后台服务"
 
+[action.check_updates]
+en = "Check for Updates…"
+zh-CN = "检查更新…"
+
 [action.hide]
 en = "Hide %{app}"
 zh-CN = "隐藏 %{app}"
@@ -631,6 +635,10 @@ zh-CN = "浅色"
 en = "Match System"
 zh-CN = "跟随系统"
 
+[settings.check_updates]
+en = "Check for updates automatically"
+zh-CN = "自动检查更新"
+
 [settings.language]
 en = "Language"
 zh-CN = "语言"
@@ -712,3 +720,57 @@ zh-CN = "无法结束会话启动的进程：%{error}"
 [error.git]
 en = "Git operation failed: %{error}"
 zh-CN = "git 操作失败：%{error}"
+
+# Updates to new releases.
+
+[update.available]
+en = "%{app} %{version} is available"
+zh-CN = "%{app} %{version} 已发布"
+
+[update.current_version]
+en = "You have %{version}."
+zh-CN = "当前版本 %{version}。"
+
+[update.update]
+en = "Update"
+zh-CN = "更新"
+
+[update.skip]
+en = "Skip This Version"
+zh-CN = "跳过此版本"
+
+[update.current]
+en = "%{app} %{version} is the latest version."
+zh-CN = "%{app} %{version} 已是最新版本。"
+
+[update.check_failed]
+en = "Could not check for updates: %{error}"
+zh-CN = "检查更新失败：%{error}"
+
+[update.downloading]
+en = "Downloading %{app} %{version}…"
+zh-CN = "正在下载 %{app} %{version}…"
+
+[update.download_failed]
+en = "Could not download the update: %{error}"
+zh-CN = "下载更新失败：%{error}"
+
+[update.manual]
+en = "%{app} cannot replace itself here; the release page has been opened to download it."
+zh-CN = "%{app} 无法在当前位置自动替换，已打开发布页面，请手动下载安装。"
+
+[update.ready]
+en = "%{app} %{version} is ready to install"
+zh-CN = "%{app} %{version} 已下载完成"
+
+[update.ready_detail]
+en = "Restarting ends the running agents and background services; sessions reopen afterwards."
+zh-CN = "重启会结束正在运行的 agent 和后台服务，会话会在重启后恢复。"
+
+[update.restart]
+en = "Restart Now"
+zh-CN = "立即重启"
+
+[update.on_quit]
+en = "Install on Quit"
+zh-CN = "下次退出时安装"

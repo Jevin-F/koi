@@ -12,6 +12,7 @@ use gpui_kit::component::notification::Notification;
 use gpui_kit::component::setting::{
     SettingField, SettingGroup, SettingItem, SettingPage, Settings as SettingsPanel,
 };
+use gpui_kit::component::switch::Switch;
 use gpui_kit::component::{ActiveTheme, Sizable, WindowExt, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
@@ -206,21 +207,34 @@ impl SettingsView {
         page(
             t!("settings.general").into(),
             IconName::Settings,
-            [SettingItem::new(
-                t!("settings.language"),
-                SettingField::render(|_, _, cx| {
-                    // Each language is named in itself, so it can be found in either.
-                    choice(
-                        "language",
-                        settings::get(cx).language,
-                        vec![
-                            (Language::Chinese, "中文".into()),
-                            (Language::English, "English".into()),
-                        ],
-                        |settings, value| settings.language = value,
-                    )
-                }),
-            )],
+            [
+                SettingItem::new(
+                    t!("settings.language"),
+                    SettingField::render(|_, _, cx| {
+                        // Each language is named in itself, so it can be found in either.
+                        choice(
+                            "language",
+                            settings::get(cx).language,
+                            vec![
+                                (Language::Chinese, "中文".into()),
+                                (Language::English, "English".into()),
+                            ],
+                            |settings, value| settings.language = value,
+                        )
+                    }),
+                ),
+                SettingItem::new(
+                    t!("settings.check_updates"),
+                    SettingField::render(|_, _, cx| {
+                        Switch::new("check-updates")
+                            .checked(settings::get(cx).check_updates)
+                            .on_click(|checked, window, cx| {
+                                let checked = *checked;
+                                change(window, cx, |settings| settings.check_updates = checked);
+                            })
+                    }),
+                ),
+            ],
         )
     }
 

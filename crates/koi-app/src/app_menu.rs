@@ -4,7 +4,7 @@ use gpui_kit::*;
 use rust_i18n::t;
 
 use crate::{
-    APP_NAME, main_window, services_view, settings_view, terminal, windows_menu, workspace,
+    APP_NAME, main_window, services_view, settings_view, terminal, updater, windows_menu, workspace,
 };
 
 actions!(
@@ -12,6 +12,7 @@ actions!(
     [
         OpenSettings,
         OpenServices,
+        CheckForUpdates,
         Quit,
         Hide,
         HideOthers,
@@ -26,6 +27,7 @@ actions!(
 pub fn init(cx: &mut App) {
     cx.on_action(|_: &OpenSettings, cx| settings_view::open(cx));
     cx.on_action(|_: &OpenServices, cx| services_view::open(cx));
+    cx.on_action(|_: &CheckForUpdates, cx| updater::check_now(cx));
     cx.on_action(|_: &Quit, cx| main_window::quit(cx));
     cx.on_action(|_: &Hide, cx| cx.hide());
     cx.on_action(|_: &HideOthers, cx| cx.hide_other_apps());
@@ -57,6 +59,7 @@ fn menus() -> Vec<Menu> {
     vec![
         Menu::new(APP_NAME).items([
             MenuItem::action(t!("action.settings"), OpenSettings),
+            MenuItem::action(t!("action.check_updates"), CheckForUpdates),
             MenuItem::separator(),
             MenuItem::os_submenu(t!("menu.services"), SystemMenuType::Services),
             MenuItem::separator(),

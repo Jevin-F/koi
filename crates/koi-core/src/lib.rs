@@ -26,6 +26,7 @@ pub mod services;
 pub mod session_label;
 pub mod settings;
 pub mod store;
+pub mod update;
 mod workspace;
 
 #[cfg(test)]

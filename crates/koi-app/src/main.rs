@@ -15,6 +15,7 @@ mod settings;
 mod settings_view;
 mod shortcuts;
 mod terminal;
+mod updater;
 mod windows_menu;
 mod workspace;
 
@@ -60,7 +61,8 @@ fn main() {
             .map(|error| t!("error.settings", error = error).into_owned())
             .into_iter()
             .collect();
-        main_window::open(paths, problems, cx);
+        main_window::open(paths.clone(), problems, cx);
+        updater::init(paths, cx);
         cx.activate(true);
     });
 }

@@ -50,6 +50,10 @@ pub struct Settings {
     /// Shortcuts replacing the defaults, keyed by action name such as
     /// `workspace::QuickOpen`.
     pub shortcuts: BTreeMap<String, String>,
+    /// Looks for new releases at startup and once a day.
+    pub check_updates: bool,
+    /// The newest release the user was told about, so each is announced once.
+    pub notified_version: Option<String>,
 }
 
 impl Default for Settings {
@@ -60,6 +64,8 @@ impl Default for Settings {
             font_family: "Menlo".to_owned(),
             font_size: 13.,
             shortcuts: BTreeMap::new(),
+            check_updates: true,
+            notified_version: None,
         }
     }
 }
@@ -85,6 +91,8 @@ mod tests {
         assert_eq!(settings.language, Language::English);
         assert_eq!(settings.appearance, Appearance::Dark);
         assert_eq!(settings.font_family, "Menlo");
+        assert!(settings.check_updates);
+        assert_eq!(settings.notified_version, None);
     }
 
     #[test]
