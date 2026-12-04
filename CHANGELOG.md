@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.1.3
+
+### Fixed
+
+- Closing tabs no longer brings up tabs of hidden projects; once the last
+  shown tab is closed, the overview appears.
+- The shell that takes over when an agent exits keeps the user's prompt and
+  setup even if ctrl-c is pressed again right after quitting the agent.
+
 ## 0.1.2
 
 ### Added
