@@ -153,7 +153,7 @@ impl Workspace {
             _ => return false,
         }
         if self.active.is_some_and(|id| self.is_hidden(id)) {
-            self.active = self.recent.iter().copied().find(|&id| !self.is_hidden(id));
+            self.active = self.most_recent_shown();
         }
         // The split never shows a hidden session, nor the one now active.
         if self.split.is_some_and(|split| {
@@ -174,6 +174,11 @@ impl Workspace {
     fn is_hidden(&self, id: SessionId) -> bool {
         self.session(id)
             .is_some_and(|session| self.project_hidden(&session.project))
+    }
+
+    /// The most recently shown tab that is not of a hidden project.
+    fn most_recent_shown(&self) -> Option<SessionId> {
+        self.recent.iter().copied().find(|&id| !self.is_hidden(id))
     }
 
     /// Tabs shown in the tab bar, with their position among all tabs: those
@@ -552,12 +557,13 @@ impl Workspace {
     }
 
     /// Removes matching tabs. If the active one goes, the most recently
-    /// shown tab left becomes active, or else the overview.
+    /// shown tab left that is not of a hidden project becomes active, or
+    /// else the overview.
     fn drop_tabs(&mut self, gone: impl Fn(SessionId) -> bool) {
         self.tabs.retain(|&tab| !gone(tab));
         self.recent.retain(|&tab| !gone(tab));
         if self.active.is_some_and(&gone) {
-            self.active = self.recent.first().copied();
+            self.active = self.most_recent_shown();
         }
     }
 }
@@ -725,6 +731,29 @@ mod tests {
         );
         assert!(workspace.set_project_hidden(Path::new("/a"), false));
         assert_eq!(workspace.shown_tabs(), [(0, a1), (1, b), (2, a2)]);
+    }
+
+    #[test]
+    fn closing_shown_tabs_never_brings_up_hidden_ones() {
+        let mut workspace = Workspace::default();
+        workspace.add_project("/a".into());
+        workspace.add_project("/b".into());
+        let a = workspace.add_session(Path::new("/a"), "/a".into(), "pi", Vec::new());
+        let b1 = workspace.add_session(Path::new("/b"), "/b".into(), "pi", Vec::new());
+        let b2 = workspace.add_session(Path::new("/b"), "/b".into(), "pi", Vec::new());
+        for id in [b1, b2, a] {
+            workspace.open(id);
+        }
+        assert!(workspace.set_project_hidden(Path::new("/a"), true));
+        assert_eq!(workspace.active, Some(b2));
+
+        workspace.close_tab(b2);
+        assert_eq!(workspace.active, Some(b1));
+        assert_eq!(workspace.shown_tabs(), [(1, b1)]);
+        workspace.remove_session(b1);
+        assert_eq!(workspace.active, None, "the overview, not a hidden tab");
+        assert!(workspace.shown_tabs().is_empty());
+        assert_eq!(workspace.tabs, [a], "the hidden tab stays for later");
     }
 
     #[test]
