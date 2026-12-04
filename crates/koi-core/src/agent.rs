@@ -35,6 +35,9 @@ impl Agent {
     /// `PATH` and environment as in a regular terminal, even when Koi itself
     /// was launched from Finder.
     /// When the agent exits, an interactive shell takes over in the same directory.
+    /// It starts once ctrl-c presses that ended the agent have stopped for a
+    /// moment, as one arriving while the shell reads its startup files would
+    /// abort them and leave the shell without the user's setup.
     ///
     /// `extra` arguments are appended to the agent's own; they are ignored
     /// for the plain shell.
@@ -51,7 +54,9 @@ impl Agent {
                 "if {}; then koi_agent_exit=0; else koi_agent_exit=$?; fi; \
                  if [ -n \"${{{STATUS_ENV}:-}}\" ]; then \
                  printf 'shell %s\\n' \"$koi_agent_exit\" > \"${STATUS_ENV}\"; fi; \
-                 exec {} -i",
+                 trap 'koi_interrupted=1' INT; koi_interrupted=1; \
+                 while [ \"$koi_interrupted\" = 1 ]; do koi_interrupted=0; sleep 0.3; done; \
+                 trap - INT; exec {} -i",
                 line.join(" "),
                 shell_quote(shell),
             );
@@ -256,6 +261,11 @@ mod tests {
             (vec!["/bin/sh", "-c", "exit 7"], 7),
             (vec!["/bin/sh", "-c", "kill -INT $$"], 130),
             (vec!["/nonexistent/koi-agent"], 127),
+            // Interrupted again just after exiting, as by a repeated ctrl-c.
+            (
+                vec!["/bin/sh", "-c", "(sleep 0.1; kill -INT $PPID) & exit 0"],
+                0,
+            ),
         ] {
             let temp = TempDir::new();
             let status = temp.path().join("status");
