@@ -139,8 +139,9 @@ impl Workspace {
         true
     }
 
-    /// Hides a project from the sidebar and the tab bar or shows it again;
-    /// returns whether anything changed. A session of a newly hidden project
+    /// Hides a project from the sidebar and the tab bar or shows it again at
+    /// the end of the sidebar; returns whether anything changed. A session
+    /// of a newly hidden project
     /// stops being shown: the most recently shown visible tab takes its
     /// place, or else the overview.
     pub fn set_project_hidden(&mut self, root: &Path, hidden: bool) -> bool {
@@ -151,6 +152,12 @@ impl Workspace {
         {
             Some(project) if project.hidden != hidden => project.hidden = hidden,
             _ => return false,
+        }
+        if !hidden {
+            let at = self.projects.iter().position(|p| p.root == root);
+            if let Some(project) = at.map(|at| self.projects.remove(at)) {
+                self.projects.push(project);
+            }
         }
         if self.active.is_some_and(|id| self.is_hidden(id)) {
             self.active = self.most_recent_shown();
@@ -225,13 +232,18 @@ impl Workspace {
             .filter(|session| !self.project_hidden(&session.project))
     }
 
-    /// Shows every hidden project; returns whether any was hidden.
+    /// Shows every hidden project at the end of the sidebar, in their
+    /// previous order; returns whether any was hidden.
     pub fn show_all_projects(&mut self) -> bool {
-        let mut changed = false;
-        for project in self.projects.iter_mut().filter(|project| project.hidden) {
-            project.hidden = false;
-            changed = true;
-        }
+        let (mut shown, hidden): (Vec<_>, Vec<_>) = std::mem::take(&mut self.projects)
+            .into_iter()
+            .partition(|project| !project.hidden);
+        let changed = !hidden.is_empty();
+        shown.extend(hidden.into_iter().map(|project| Project {
+            hidden: false,
+            ..project
+        }));
+        self.projects = shown;
         changed
     }
 
@@ -779,6 +791,23 @@ mod tests {
         workspace.set_project_hidden(Path::new("/c"), true);
         assert!(workspace.show_all_projects());
         assert!(workspace.projects.iter().all(|project| !project.hidden));
+        let roots: Vec<_> = workspace.projects.iter().map(|p| &p.root).collect();
+        assert_eq!(roots, [Path::new("/b"), Path::new("/a"), Path::new("/c")]);
+    }
+
+    #[test]
+    fn a_project_shown_again_moves_to_the_end() {
+        let mut workspace = Workspace::default();
+        for root in ["/a", "/b", "/c"] {
+            workspace.add_project(root.into());
+        }
+        workspace.set_project_hidden(Path::new("/a"), true);
+        let roots = |workspace: &Workspace| -> Vec<PathBuf> {
+            workspace.projects.iter().map(|p| p.root.clone()).collect()
+        };
+        assert_eq!(roots(&workspace), ["/a", "/b", "/c"].map(PathBuf::from));
+        assert!(workspace.set_project_hidden(Path::new("/a"), false));
+        assert_eq!(roots(&workspace), ["/b", "/c", "/a"].map(PathBuf::from));
     }
 
     #[test]
