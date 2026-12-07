@@ -473,8 +473,15 @@ impl Workspace {
         }
     }
 
-    /// Shows a session, adding a tab for it at the end if it has none.
+    /// Shows a session, adding a tab for it at the end if it has none, and
+    /// expands its project in the sidebar.
     pub fn open(&mut self, id: SessionId) {
+        if let Some(session) = self.session(id) {
+            let root = session.project.clone();
+            for project in self.projects.iter_mut().filter(|p| p.root == root) {
+                project.collapsed = false;
+            }
+        }
         if !self.tabs.contains(&id) {
             self.tabs.push(id);
         }
@@ -840,6 +847,23 @@ mod tests {
         assert_eq!(ids, [SessionId(1), SessionId(2), SessionId(3)]);
         assert_eq!(workspace.tabs, ids);
         assert_eq!(workspace.active, Some(SessionId(3)));
+    }
+
+    #[test]
+    fn opening_a_session_expands_its_project() {
+        let mut workspace = Workspace::default();
+        for root in ["/a", "/b"] {
+            workspace.add_project(root.into());
+            workspace.toggle_project_collapsed(Path::new(root));
+        }
+        let a = workspace.add_session(Path::new("/a"), "/a".into(), "pi", Vec::new());
+        workspace.toggle_project_collapsed(Path::new("/a"));
+        workspace.open(a);
+        assert!(!workspace.projects[0].collapsed);
+        assert!(
+            workspace.projects[1].collapsed,
+            "other projects stay as they were"
+        );
     }
 
     #[test]
