@@ -11,10 +11,11 @@ use std::time::Instant;
 
 use alacritty_terminal::event::{Event, EventListener, WindowSize};
 use alacritty_terminal::grid::Dimensions;
-use alacritty_terminal::term::{Config, Term};
+use alacritty_terminal::term::{Config, Term, TermMode};
 use alacritty_terminal::vte::ansi::Processor;
 use portable_pty::{ChildKiller, CommandBuilder, MasterPty, PtySize, native_pty_system};
 
+use crate::interrupt_hold::InterruptHold;
 use crate::output_watch::OutputWatch;
 use crate::program_status::{ProgramStatus, Scanner};
 use crate::{Palette, Signal};
@@ -88,6 +89,7 @@ struct Shared {
     size: Mutex<GridSize>,
     palette: Mutex<Palette>,
     watch: Mutex<OutputWatch>,
+    hold: Mutex<InterruptHold>,
     signal: Signal,
 }
 
@@ -100,6 +102,10 @@ impl Shared {
 
     fn watch(&self) -> MutexGuard<'_, OutputWatch> {
         self.watch.lock().expect("output watch lock poisoned")
+    }
+
+    fn hold(&self) -> MutexGuard<'_, InterruptHold> {
+        self.hold.lock().expect("interrupt hold lock poisoned")
     }
 
     fn push(&self, event: SessionEvent) {
@@ -185,6 +191,7 @@ impl Session {
             size: Mutex::new(size),
             palette: Mutex::new(palette),
             watch: Mutex::new(OutputWatch::new(Instant::now())),
+            hold: Mutex::default(),
             signal: Signal::default(),
         });
         let config = Config {
@@ -232,9 +239,14 @@ impl Session {
         self.term.lock().expect("terminal lock poisoned")
     }
 
-    /// Sends input to the process.
+    /// Sends input to the process, except ctrl-c while a shell starts; see
+    /// [`InterruptHold`].
     pub fn write(&self, bytes: &[u8]) {
-        self.shared.watch().input(Instant::now());
+        let now = Instant::now();
+        if self.shared.hold().holds(bytes, now) {
+            return;
+        }
+        self.shared.watch().input(now);
         self.shared.write(bytes);
     }
 
@@ -293,13 +305,18 @@ fn read_output(mut reader: Box<dyn Read + Send>, term: &Mutex<Terminal>, shared:
         match reader.read(&mut buffer) {
             Ok(0) => return,
             Ok(count) => {
-                shared.watch().output(Instant::now());
+                let now = Instant::now();
+                shared.watch().output(now);
+                let mut program_gone = false;
                 scanner.feed(&buffer[..count], |status| {
+                    program_gone |= status.gone();
                     shared.push(SessionEvent::ProgramStatus(status));
                 });
                 let mut term = term.lock().expect("terminal lock poisoned");
                 parser.advance(&mut *term, &buffer[..count]);
+                let reading_input = term.mode().contains(TermMode::BRACKETED_PASTE);
                 drop(term);
+                shared.hold().after_output(program_gone, reading_input, now);
                 shared.signal.notify();
             }
             Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
@@ -407,6 +424,37 @@ mod tests {
             app: Some("pi".into()),
         })));
         assert_eq!(line_text(&session.term(), 0), "done");
+    }
+
+    /// Waits until a reported program state is seen, so later input follows it.
+    fn wait_for_status(session: &Session, state: &str) {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !session.take_events().iter().any(
+            |event| matches!(event, SessionEvent::ProgramStatus(status) if status.state == state),
+        ) {
+            assert!(Instant::now() < deadline, "no {state} report");
+            thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    #[test]
+    fn ctrl_c_is_held_back_while_a_shell_starts() {
+        let gone = "printf '\\033]7501;state=clear\\033\\\\'; sleep 1; printf started";
+        let session = Session::spawn(shell(gone), SIZE, Palette::default()).unwrap();
+        wait_for_status(&session, "clear");
+        session.write(b"\x03");
+        assert!(run_to_exit(&session).contains(&SessionEvent::Exited(Some(0))));
+        assert_eq!(line_text(&session.term(), 0), "started");
+
+        let ready = "printf '\\033]7501;state=clear\\033\\\\\\033[?2004h\\033]7501;state=idle\\007'; sleep 5";
+        let session = Session::spawn(shell(ready), SIZE, Palette::default()).unwrap();
+        wait_for_status(&session, "idle");
+        session.write(b"\x03");
+        let events = run_to_exit(&session);
+        assert!(
+            !events.contains(&SessionEvent::Exited(Some(0))),
+            "a shell reading input is interrupted"
+        );
     }
 
     #[test]

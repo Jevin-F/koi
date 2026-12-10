@@ -3,6 +3,7 @@
 //!
 //! This crate has no UI dependency; the app renders the state it exposes.
 
+mod interrupt_hold;
 mod keys;
 mod links;
 mod modifiers;

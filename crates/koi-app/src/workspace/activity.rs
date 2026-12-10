@@ -172,7 +172,7 @@ impl WorkspaceView {
         };
         let Some(activity) = Activity::from_program_state(&status.state) else {
             // `clear`: the program stopped, so the shell is back.
-            if status.state == "clear" && !running.shell {
+            if status.gone() && !running.shell {
                 self.return_to_shell(id, window, cx);
             }
             return;

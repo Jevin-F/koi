@@ -35,9 +35,8 @@ impl Agent {
     /// `PATH` and environment as in a regular terminal, even when Koi itself
     /// was launched from Finder.
     /// When the agent exits, an interactive shell takes over in the same directory.
-    /// It starts once ctrl-c presses that ended the agent have stopped for a
-    /// moment, as one arriving while the shell reads its startup files would
-    /// abort them and leave the shell without the user's setup.
+    /// Before it starts, the terminal is told the agent is gone (OSC 7501
+    /// `clear`), so it can keep ctrl-c from aborting the shell's startup files.
     ///
     /// `extra` arguments are appended to the agent's own; they are ignored
     /// for the plain shell.
@@ -54,9 +53,7 @@ impl Agent {
                 "if {}; then koi_agent_exit=0; else koi_agent_exit=$?; fi; \
                  if [ -n \"${{{STATUS_ENV}:-}}\" ]; then \
                  printf 'shell %s\\n' \"$koi_agent_exit\" > \"${STATUS_ENV}\"; fi; \
-                 trap 'koi_interrupted=1' INT; koi_interrupted=1; \
-                 while [ \"$koi_interrupted\" = 1 ]; do koi_interrupted=0; sleep 0.3; done; \
-                 trap - INT; exec {} -i",
+                 printf '\\033]7501;state=clear\\033\\\\'; exec {} -i",
                 line.join(" "),
                 shell_quote(shell),
             );
@@ -261,11 +258,6 @@ mod tests {
             (vec!["/bin/sh", "-c", "exit 7"], 7),
             (vec!["/bin/sh", "-c", "kill -INT $$"], 130),
             (vec!["/nonexistent/koi-agent"], 127),
-            // Interrupted again just after exiting, as by a repeated ctrl-c.
-            (
-                vec!["/bin/sh", "-c", "(sleep 0.1; kill -INT $PPID) & exit 0"],
-                0,
-            ),
         ] {
             let temp = TempDir::new();
             let status = temp.path().join("status");
@@ -293,8 +285,10 @@ mod tests {
                 "{}",
                 String::from_utf8_lossy(&output.stderr)
             );
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            assert!(stdout.contains("\x1b]7501;state=clear\x1b\\"));
             let expected = format!("shell-ready:{}", temp.path().display());
-            assert!(String::from_utf8_lossy(&output.stdout).contains(&expected));
+            assert!(stdout.contains(&expected));
             assert_eq!(
                 SessionReport::parse(&std::fs::read_to_string(status).unwrap()),
                 Some(SessionReport::Shell(code))

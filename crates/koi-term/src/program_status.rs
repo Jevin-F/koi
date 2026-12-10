@@ -11,6 +11,13 @@ pub struct ProgramStatus {
     pub app: Option<String>,
 }
 
+impl ProgramStatus {
+    /// Whether the program reported that it is gone (`clear`).
+    pub fn gone(&self) -> bool {
+        self.state == "clear"
+    }
+}
+
 const PREFIX: &[u8] = b"\x1b]7501;";
 const ESC: u8 = 0x1b;
 const BEL: u8 = 0x07;
