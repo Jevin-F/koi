@@ -33,6 +33,7 @@ mod tabs;
 mod text_summary;
 mod unseen;
 mod views;
+mod window_size;
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -178,6 +179,8 @@ pub struct WorkspaceView {
     reply_cache: Replies,
     /// Samples resources while the window is active.
     sampler: Option<Task<()>>,
+    /// Saves the window size once resizing settles.
+    window_size_save: Option<Task<()>>,
     /// Background services of each session, as last sampled.
     services: Vec<Group>,
     /// Number of unseen sessions last shown on the Dock icon.
@@ -186,11 +189,12 @@ pub struct WorkspaceView {
 }
 
 impl WorkspaceView {
-    /// Loads configuration and the saved workspace, restarting saved
-    /// sessions. `problems` found earlier during startup are shown with the
-    /// ones found here.
+    /// Loads configuration and restarts the sessions of `workspace`, the
+    /// saved state. `problems` found earlier during startup are shown with
+    /// the ones found here.
     pub fn new(
         paths: AppPaths,
+        mut workspace: Workspace,
         mut problems: Vec<String>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -199,7 +203,6 @@ impl WorkspaceView {
             problems.push(t!("error.config", error = error).into_owned());
             Config::default()
         });
-        let mut workspace = load_workspace(&paths.state_file(), &mut problems);
         let agents = config.agents();
         let recovered_resume = resume::recover_resumes(&mut workspace, &agents, &paths);
         let status_watcher = activity::watch_status_files(&paths)
@@ -255,6 +258,7 @@ impl WorkspaceView {
             replies: HashMap::new(),
             reply_cache: Replies::default(),
             sampler: None,
+            window_size_save: None,
             services: Vec::new(),
             badge: 0,
             _watch_tasks: watch_tasks.into_iter().flatten().collect(),
@@ -279,6 +283,7 @@ impl WorkspaceView {
         })
         .detach();
         this.track_resources(window, cx);
+        this.track_window_size(window, cx);
         this.focus_active(window, cx);
         window.defer(cx, move |window, cx| {
             for problem in problems {
@@ -799,7 +804,9 @@ fn directory_name(path: &Path) -> String {
 
 /// Loads the saved workspace. An unreadable file is set aside so that saving
 /// later does not overwrite it.
-fn load_workspace(path: &Path, problems: &mut Vec<String>) -> Workspace {
+/// Reads the saved workspace; an unreadable file is set aside and reported
+/// in `problems`.
+pub fn load(path: &Path, problems: &mut Vec<String>) -> Workspace {
     match store::load::<Workspace>(path) {
         Ok(mut workspace) => {
             workspace.repair();

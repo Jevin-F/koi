@@ -7,6 +7,7 @@
 - A project shown again after being hidden moves to the bottom of the
   sidebar instead of returning to its old place.
 - Showing a tab expands its project in the sidebar if it was collapsed.
+- The main window opens at the size it was last resized to.
 
 ## 0.1.3
 

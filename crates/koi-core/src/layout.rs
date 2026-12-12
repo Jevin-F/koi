@@ -1,4 +1,4 @@
-//! Sidebar sizing independent of the window's flexible content area.
+//! Window and sidebar sizing remembered between launches.
 
 use serde::{Deserialize, Serialize};
 
@@ -31,9 +31,59 @@ impl SidebarWidth {
     }
 }
 
+/// The smallest window size, in logical pixels.
+pub const MIN_WINDOW: (u16, u16) = (640, 400);
+
+/// The size of the main window when it was last resized, in logical pixels.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WindowSize {
+    pub width: u16,
+    pub height: u16,
+}
+
+impl Default for WindowSize {
+    fn default() -> Self {
+        Self {
+            width: 1540,
+            height: 1120,
+        }
+    }
+}
+
+impl WindowSize {
+    /// A window size no smaller than the minimum.
+    pub fn new(width: f32, height: f32) -> Self {
+        let fit =
+            |value: f32, min: u16| (value.round().clamp(0., f32::from(u16::MAX)) as u16).max(min);
+        Self {
+            width: fit(width, MIN_WINDOW.0),
+            height: fit(height, MIN_WINDOW.1),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn window_sizes_respect_the_minimum() {
+        assert_eq!(
+            WindowSize::new(1203.6, 801.2),
+            WindowSize {
+                width: 1204,
+                height: 801
+            }
+        );
+        assert_eq!(
+            WindowSize::new(10., -5.),
+            WindowSize {
+                width: MIN_WINDOW.0,
+                height: MIN_WINDOW.1
+            }
+        );
+        assert_eq!(WindowSize::new(1e9, f32::NAN).width, u16::MAX);
+    }
 
     #[test]
     fn window_resizes_preserve_the_chosen_width() {

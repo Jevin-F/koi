@@ -6,7 +6,7 @@ use std::str::FromStr;
 
 use serde::{Deserialize, Serialize};
 
-use crate::layout::SidebarWidth;
+use crate::layout::{SidebarWidth, WindowSize};
 use crate::session_label;
 
 /// Identifies a session; stable across restarts.
@@ -106,6 +106,8 @@ pub struct Split {
 pub struct Workspace {
     /// Manual sidebar width; window resizing does not overwrite it.
     pub sidebar_width: SidebarWidth,
+    /// Size of the main window, restored on the next launch.
+    pub window_size: WindowSize,
     pub projects: Vec<Project>,
     /// In creation order.
     pub sessions: Vec<SessionRecord>,

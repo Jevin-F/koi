@@ -8,14 +8,12 @@ use gpui_kit::component::WindowExt;
 use gpui_kit::component::button::ButtonVariant;
 use gpui_kit::*;
 use koi_core::AppPaths;
+use koi_core::layout::MIN_WINDOW;
 use rust_i18n::t;
 
 use crate::app_menu::CloseWindow;
-use crate::workspace::WorkspaceView;
+use crate::workspace::{self, WorkspaceView};
 use crate::{APP_NAME, settings};
-
-const DEFAULT_SIZE: Size<Pixels> = size(px(1540.), px(1120.));
-const MIN_SIZE: Size<Pixels> = size(px(640.), px(400.));
 
 /// Key context of windows other than the main one, where cmd-w closes the window.
 pub const SECONDARY_CONTEXT: &str = "SecondaryWindow";
@@ -35,12 +33,18 @@ pub fn init(cx: &mut App) {
     )]);
 }
 
-/// Opens the main window, centered on the primary display. `problems` found
-/// during startup are shown in it.
-pub fn open(paths: AppPaths, problems: Vec<String>, cx: &mut App) {
+/// Opens the main window at its saved size, centered on the primary display.
+/// `problems` found during startup are shown in it.
+pub fn open(paths: AppPaths, mut problems: Vec<String>, cx: &mut App) {
+    let state = workspace::load(&paths.state_file(), &mut problems);
+    let saved = state.window_size;
+    let saved = size(px(f32::from(saved.width)), px(f32::from(saved.height)));
     let options = WindowOptions {
-        window_bounds: Some(WindowBounds::centered(DEFAULT_SIZE, cx)),
-        window_min_size: Some(MIN_SIZE),
+        window_bounds: Some(WindowBounds::centered(saved, cx)),
+        window_min_size: Some(size(
+            px(f32::from(MIN_WINDOW.0)),
+            px(f32::from(MIN_WINDOW.1)),
+        )),
         titlebar: Some(TitlebarOptions {
             title: Some(APP_NAME.into()),
             ..Default::default()
@@ -53,7 +57,7 @@ pub fn open(paths: AppPaths, problems: Vec<String>, cx: &mut App) {
             false
         });
         settings::follow_system_appearance(window);
-        cx.new(|cx| WorkspaceView::new(paths, problems, window, cx))
+        cx.new(|cx| WorkspaceView::new(paths, state, problems, window, cx))
     })
     .expect("failed to open the main window");
     cx.set_global(MainWindow { handle, view });
