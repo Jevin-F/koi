@@ -76,6 +76,12 @@ pub fn conversation_held(integration: Integration, home: &Path, resume: &[String
     }
 }
 
+/// Whether Codex saved conversation `id`. Codex also runs unsaved turns of
+/// its own, such as titling a conversation, and reports those as finished too.
+pub fn codex_conversation_saved(home: &Path, id: &str) -> bool {
+    codex::rollout_of(home, id).is_some()
+}
+
 /// The title the agent itself gave the conversation that `resume` reopens,
 /// for agents that title their conversations as they go.
 pub fn conversation_title(

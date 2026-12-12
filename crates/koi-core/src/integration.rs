@@ -8,6 +8,7 @@ use serde_json::json;
 use std::io::{self, Read};
 use std::path::Path;
 
+use crate::history::codex_conversation_saved;
 use crate::{Activity, Agent, AppPaths};
 
 /// Environment variable holding the session's status file.
@@ -48,13 +49,20 @@ pub fn record_claude_prompt() -> io::Result<()> {
     Ok(())
 }
 
-/// Records the conversation id from the payload Codex hands its `notify`
-/// program when a turn completes.
-pub fn record_codex_turn(payload: &str) -> io::Result<()> {
-    match payload_field(payload, "thread-id") {
-        Some(id) => write_env_file(RESUME_ENV, &id),
-        None => Ok(()),
-    }
+/// Records a finished turn from the payload Codex hands its `notify`
+/// program: the agent is idle, and the conversation id. Turns of
+/// conversations Codex does not save, under `home`, are its own and ignored.
+pub fn record_codex_turn(payload: &str, home: &Path) -> io::Result<()> {
+    let Some(id) = saved_codex_thread(payload, home) else {
+        return Ok(());
+    };
+    write_env_file(STATUS_ENV, Activity::Idle.as_str())?;
+    write_env_file(RESUME_ENV, &id)
+}
+
+/// The conversation of a finished Codex turn, if Codex saved it.
+fn saved_codex_thread(payload: &str, home: &Path) -> Option<String> {
+    payload_field(payload, "thread-id").filter(|id| codex_conversation_saved(home, id))
 }
 
 /// A string field of a JSON object.
@@ -100,8 +108,9 @@ impl SessionReport {
 pub enum Integration {
     /// Claude Code hooks, loaded with `--settings`.
     Claude,
-    /// Codex's `notify` program, run when a turn completes. Reports only
-    /// [`Activity::Idle`]; Codex hooks would need the user to trust them.
+    /// Codex's `notify` program, run when a turn completes, through which
+    /// Koi reports only [`Activity::Idle`]; Codex hooks would need the user
+    /// to trust them.
     Codex,
     /// A pi extension, loaded with `--extension`.
     Pi,
@@ -177,11 +186,7 @@ impl Integration {
                 "-c".to_owned(),
                 format!(
                     "notify=[\"sh\", \"-c\", {}, \"sh\"]",
-                    toml_string(&format!(
-                        "{}; {}",
-                        report_command(Activity::Idle),
-                        run_koi(&format!("{RECORD_TURN_ARG} \"$1\""))
-                    ))
+                    toml_string(&run_koi(&format!("{RECORD_TURN_ARG} \"$1\"")))
                 ),
             ],
             Self::Pi => vec![
@@ -400,8 +405,22 @@ mod tests {
             .collect();
         assert_eq!(notify.len(), 4);
         assert_eq!(notify[3], "sh");
-        assert!(notify[2].starts_with("printf idle > \"$KOI_STATUS_FILE\"; "));
         assert!(notify[2].contains("\"$KOI_EXECUTABLE\" --record-turn \"$1\""));
+    }
+
+    #[test]
+    fn only_saved_codex_turns_are_recorded() {
+        let home = crate::test_support::TempDir::new();
+        let day = home.path().join(".codex/sessions/2026/01/02");
+        std::fs::create_dir_all(&day).unwrap();
+        std::fs::write(day.join("rollout-2026-01-02T03-04-05-saved-1.jsonl"), "").unwrap();
+        let payload = |id: &str| format!(r#"{{"type":"agent-turn-complete","thread-id":"{id}"}}"#);
+        assert_eq!(
+            saved_codex_thread(&payload("saved-1"), home.path()).as_deref(),
+            Some("saved-1")
+        );
+        assert_eq!(saved_codex_thread(&payload("title-2"), home.path()), None);
+        assert_eq!(saved_codex_thread("{}", home.path()), None);
     }
 
     #[test]

@@ -9,6 +9,12 @@
 - Showing a tab expands its project in the sidebar if it was collapsed.
 - The main window opens at the size it was last resized to.
 
+### Fixed
+
+- Codex sessions no longer show as idle while working: the turn Codex runs
+  in the background to title a conversation is no longer taken for the end
+  of the user's turn.
+
 ## 0.1.3
 
 ### Fixed

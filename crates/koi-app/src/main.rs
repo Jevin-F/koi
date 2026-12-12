@@ -36,6 +36,7 @@ fn main() {
         Some(integration::RECORD_PROMPT_ARG) => Some(integration::record_claude_prompt()),
         Some(integration::RECORD_TURN_ARG) => Some(integration::record_codex_turn(
             args.get(1).map_or("", String::as_str),
+            &std::env::home_dir().unwrap_or_default(),
         )),
         _ => None,
     };
