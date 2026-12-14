@@ -33,7 +33,9 @@ mod tabs;
 mod text_summary;
 mod unseen;
 mod views;
-mod window_size;
+mod window_bounds;
+
+pub use window_bounds::initial_bounds;
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -181,8 +183,8 @@ pub struct WorkspaceView {
     reply_cache: Replies,
     /// Samples resources while the window is active.
     sampler: Option<Task<()>>,
-    /// Saves the window size once resizing settles.
-    window_size_save: Option<Task<()>>,
+    /// Saves the window bounds once moving or resizing settles.
+    window_bounds_save: Option<Task<()>>,
     /// Background services of each session, as last sampled.
     services: Vec<Group>,
     /// Number of unseen sessions last shown on the Dock icon.
@@ -261,7 +263,7 @@ impl WorkspaceView {
             replies: HashMap::new(),
             reply_cache: Replies::default(),
             sampler: None,
-            window_size_save: None,
+            window_bounds_save: None,
             services: Vec::new(),
             badge: 0,
             _watch_tasks: watch_tasks.into_iter().flatten().collect(),
@@ -286,7 +288,7 @@ impl WorkspaceView {
         })
         .detach();
         this.track_resources(window, cx);
-        this.track_window_size(window, cx);
+        this.track_window_bounds(window, cx);
         this.focus_active(window, cx);
         window.defer(cx, move |window, cx| {
             for problem in problems {

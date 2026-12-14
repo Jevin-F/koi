@@ -6,7 +6,7 @@ use std::str::FromStr;
 
 use serde::{Deserialize, Serialize};
 
-use crate::layout::{SidebarWidth, WindowSize};
+use crate::layout::{SidebarWidth, WindowPlace, WindowSize};
 use crate::session_label;
 
 /// Identifies a session; stable across restarts.
@@ -108,6 +108,10 @@ pub struct Workspace {
     pub sidebar_width: SidebarWidth,
     /// Size of the main window, restored on the next launch.
     pub window_size: WindowSize,
+    /// Position of the main window, restored on the next launch if its
+    /// display is still connected.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub window_place: Option<WindowPlace>,
     pub projects: Vec<Project>,
     /// In creation order.
     pub sessions: Vec<SessionRecord>,

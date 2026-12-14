@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- The main window also opens where it was last placed, as long as that
+  display is still connected, even after Koi quit unexpectedly.
+
 ## 0.1.4
 
 ### Changed

@@ -33,14 +33,16 @@ pub fn init(cx: &mut App) {
     )]);
 }
 
-/// Opens the main window at its saved size, centered on the primary display.
+/// Opens the main window where it was last placed, or centered on the
+/// primary display at its saved size.
 /// `problems` found during startup are shown in it.
 pub fn open(paths: AppPaths, mut problems: Vec<String>, cx: &mut App) {
     let state = workspace::load(&paths.state_file(), &mut problems);
-    let saved = state.window_size;
-    let saved = size(px(f32::from(saved.width)), px(f32::from(saved.height)));
+    let (bounds, display_id) =
+        workspace::initial_bounds(state.window_size, state.window_place.as_ref(), cx);
     let options = WindowOptions {
-        window_bounds: Some(WindowBounds::centered(saved, cx)),
+        window_bounds: Some(bounds),
+        display_id,
         window_min_size: Some(size(
             px(f32::from(MIN_WINDOW.0)),
             px(f32::from(MIN_WINDOW.1)),

@@ -62,9 +62,59 @@ impl WindowSize {
     }
 }
 
+/// Where the main window was last placed: the display it was on and its
+/// top-left corner relative to that display, in logical pixels.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WindowPlace {
+    /// Identifier of the display, stable across launches.
+    pub display: String,
+    pub x: i32,
+    pub y: i32,
+}
+
+impl WindowPlace {
+    /// A place on `display` with the corner rounded to whole pixels.
+    pub fn new(display: String, x: f32, y: f32) -> Self {
+        let whole = |value: f32| value.round().clamp(i32::MIN as f32, i32::MAX as f32) as i32;
+        Self {
+            display,
+            x: whole(x),
+            y: whole(y),
+        }
+    }
+
+    /// The corner at which a window of `window` size stays on a display of
+    /// `display` size, moved as little as possible.
+    pub fn fit(&self, window: (f32, f32), display: (f32, f32)) -> (f32, f32) {
+        let fit = |value: i32, window: f32, display: f32| {
+            (value as f32).clamp(0., (display - window).max(0.))
+        };
+        (
+            fit(self.x, window.0, display.0),
+            fit(self.y, window.1, display.1),
+        )
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn window_places_round_to_whole_pixels() {
+        let place = WindowPlace::new("screen".into(), 120.6, -30.2);
+        assert_eq!((place.x, place.y), (121, -30));
+    }
+
+    #[test]
+    fn window_places_keep_the_window_on_its_display() {
+        let place = WindowPlace::new("screen".into(), 200., 100.);
+        assert_eq!(place.fit((800., 600.), (1920., 1080.)), (200., 100.));
+        assert_eq!(place.fit((800., 600.), (900., 650.)), (100., 50.));
+        assert_eq!(place.fit((2000., 1200.), (1920., 1080.)), (0., 0.));
+        let off = WindowPlace::new("screen".into(), -50., -10.);
+        assert_eq!(off.fit((800., 600.), (1920., 1080.)), (0., 0.));
+    }
 
     #[test]
     fn window_sizes_respect_the_minimum() {
