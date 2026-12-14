@@ -9,6 +9,7 @@ mod fs_watcher;
 mod i18n;
 mod main_window;
 mod native_appearance;
+mod open_panel;
 mod picker;
 mod services_view;
 mod settings;

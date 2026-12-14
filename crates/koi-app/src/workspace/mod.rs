@@ -142,6 +142,8 @@ pub struct WorkspaceView {
     window_title: String,
     sidebar_resizing: bool,
     sidebar_drag: Option<(Pixels, Pixels)>,
+    /// Whether the folder picker for adding a project is open.
+    picking_project: bool,
     /// `None` if status files cannot be watched; sessions then show no activity.
     status_watcher: Option<FsWatcher>,
     /// Watches git directories; `None` if unavailable, and lists then
@@ -240,6 +242,7 @@ impl WorkspaceView {
             window_title: String::new(),
             sidebar_resizing: false,
             sidebar_drag: None,
+            picking_project: false,
             status_watcher,
             git_watcher,
             git_dirs: HashMap::new(),
@@ -546,6 +549,10 @@ impl WorkspaceView {
     }
 
     fn add_project(&mut self, _: &AddProject, window: &mut Window, cx: &mut Context<Self>) {
+        if self.picking_project {
+            return crate::open_panel::raise();
+        }
+        self.picking_project = true;
         let picked = cx.prompt_for_paths(PathPromptOptions {
             files: false,
             directories: true,
@@ -553,14 +560,14 @@ impl WorkspaceView {
             prompt: Some(t!("workspace.pick_folder").into()),
         });
         cx.spawn_in(window, async move |this, cx| {
-            let Ok(Ok(Some(paths))) = picked.await else {
-                return;
-            };
-            let Some(path) = paths.into_iter().next() else {
-                return;
-            };
+            let picked = picked.await;
             this.update_in(cx, |this, window, cx| {
-                this.add_project_at(&path, window, cx)
+                this.picking_project = false;
+                if let Ok(Ok(Some(paths))) = picked
+                    && let Some(path) = paths.into_iter().next()
+                {
+                    this.add_project_at(&path, window, cx);
+                }
             })
             .ok();
         })
