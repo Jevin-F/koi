@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.4
 
 ### Changed
 
@@ -14,6 +14,11 @@
 - Codex sessions no longer show as idle while working: the turn Codex runs
   in the background to title a conversation is no longer taken for the end
   of the user's turn.
+- Ctrl-C pressed repeatedly right after an agent exits is held back until
+  the shell that takes over has finished starting, so it always comes up
+  with the user's setup.
+- Clicking Add Project while its folder picker is open brings the picker
+  back to the front instead of opening another one.
 
 ## 0.1.3
 
