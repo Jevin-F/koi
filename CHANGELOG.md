@@ -6,6 +6,8 @@
 
 - The main window also opens where it was last placed, as long as that
   display is still connected, even after Koi quit unexpectedly.
+- The sidebar's project menu has a search box, and its list scrolls once
+  there are more than twelve projects.
 
 ## 0.1.4
 

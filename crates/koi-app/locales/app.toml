@@ -112,10 +112,6 @@ zh-CN = "从列表移除"
 en = "Hide from Sidebar"
 zh-CN = "在侧边栏隐藏"
 
-[action.sidebar_menu]
-en = "More"
-zh-CN = "更多"
-
 [action.show_projects]
 en = "Show Projects"
 zh-CN = "显示项目"
@@ -165,6 +161,10 @@ zh-CN = "移除"
 [workspace.projects]
 en = "PROJECTS"
 zh-CN = "项目"
+
+[workspace.filter_projects]
+en = "Filter projects"
+zh-CN = "筛选项目"
 
 [workspace.detached]
 en = "detached HEAD"

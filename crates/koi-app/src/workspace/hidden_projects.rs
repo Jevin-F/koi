@@ -2,10 +2,10 @@
 //! running count. Their sessions keep running and stay in quick open; the
 //! sidebar's menu shows them again.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use gpui_kit::component::button::{Button, ButtonVariants};
-use gpui_kit::component::menu::{DropdownMenu, PopupMenuItem};
+use gpui_kit::component::popover::Popover;
 use gpui_kit::component::{IconName, Sizable};
 use gpui_kit::*;
 use rust_i18n::t;
@@ -26,57 +26,39 @@ impl WorkspaceView {
         }
     }
 
-    fn show_all_projects(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn show_all_projects(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.workspace.show_all_projects() {
             self.persist(window, cx);
             cx.notify();
         }
     }
 
-    /// The sidebar's "more" button. Its menu shows all projects or picks
-    /// which ones are listed, in alphabetical order.
-    pub(super) fn render_sidebar_menu(&self, cx: &mut Context<Self>) -> AnyElement {
-        let view = cx.entity().downgrade();
-        let projects: Vec<(PathBuf, String, bool)> = self
-            .workspace
-            .projects_by_name()
-            .into_iter()
-            .map(|project| (project.root.clone(), project.name(), project.hidden))
-            .collect();
-        Button::new("sidebar-menu")
-            .ghost()
-            .xsmall()
-            .icon(IconName::Ellipsis)
-            .tooltip(t!("action.sidebar_menu"))
-            .cursor_pointer()
-            .dropdown_menu(move |menu, window, cx| {
-                let (view, projects) = (view.clone(), projects.clone());
-                menu.submenu(t!("action.show_projects"), window, cx, move |menu, _, _| {
-                    let show_all = {
-                        let view = view.clone();
-                        PopupMenuItem::new(t!("action.show_all_projects"))
-                            .disabled(projects.iter().all(|(_, _, hidden)| !hidden))
-                            .on_click(move |_, window, cx| {
-                                view.update(cx, |this, cx| this.show_all_projects(window, cx))
-                                    .ok();
-                            })
-                    };
-                    projects.iter().fold(
-                        menu.item(show_all).separator(),
-                        |menu, (root, name, hidden)| {
-                            let (view, root, hidden) = (view.clone(), root.clone(), *hidden);
-                            menu.item(PopupMenuItem::new(name.clone()).checked(!hidden).on_click(
-                                move |_, window, cx| {
-                                    view.update(cx, |this, cx| {
-                                        this.set_project_hidden(&root, !hidden, window, cx)
-                                    })
-                                    .ok();
-                                },
-                            ))
-                        },
-                    )
-                })
+    /// The sidebar's "more" button. It opens a searchable list of all
+    /// projects, in alphabetical order, to pick which ones are shown.
+    pub(super) fn render_sidebar_menu(&self, cx: &App) -> AnyElement {
+        let filter = self.project_filter.clone();
+        let input_focus = filter.read(cx).input_focus(cx);
+        Popover::new("sidebar-menu")
+            .anchor(Anchor::TopRight)
+            .trigger(
+                Button::new("sidebar-menu-button")
+                    .ghost()
+                    .xsmall()
+                    .icon(IconName::Ellipsis)
+                    .tooltip(t!("action.show_projects"))
+                    .cursor_pointer(),
+            )
+            .on_open_change({
+                let filter = filter.clone();
+                move |open, window, cx| {
+                    if *open {
+                        filter.update(cx, |filter, cx| filter.reset(window, cx));
+                    }
+                }
             })
+            .track_focus(&input_focus)
+            .p_1()
+            .content(move |_, _, _| filter.clone())
             .into_any_element()
     }
 }

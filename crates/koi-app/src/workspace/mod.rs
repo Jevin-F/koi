@@ -19,6 +19,7 @@ mod layout;
 mod minimap;
 mod opencode;
 mod overview;
+mod project_filter;
 mod quick_open;
 mod refresh;
 mod replies;
@@ -146,6 +147,8 @@ pub struct WorkspaceView {
     sidebar_drag: Option<(Pixels, Pixels)>,
     /// Whether the folder picker for adding a project is open.
     picking_project: bool,
+    /// Project list of the sidebar menu.
+    project_filter: Entity<project_filter::ProjectFilter>,
     /// `None` if status files cannot be watched; sessions then show no activity.
     status_watcher: Option<FsWatcher>,
     /// Watches git directories; `None` if unavailable, and lists then
@@ -245,6 +248,10 @@ impl WorkspaceView {
             sidebar_resizing: false,
             sidebar_drag: None,
             picking_project: false,
+            project_filter: {
+                let view = cx.weak_entity();
+                cx.new(|cx| project_filter::ProjectFilter::new(view, window, cx))
+            },
             status_watcher,
             git_watcher,
             git_dirs: HashMap::new(),
