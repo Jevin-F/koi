@@ -8,6 +8,8 @@
   display is still connected, even after Koi quit unexpectedly.
 - The sidebar's project menu has a search box, and its list scrolls once
   there are more than twelve projects.
+- A collapsed project shows a status dot next to its session count when an
+  agent is running in it, colored by the agent that most needs attention.
 
 ## 0.1.4
 

@@ -302,6 +302,14 @@ zh-CN = "无法读取文件：%{error}"
 en = "Could not save the file: %{error}"
 zh-CN = "无法保存文件：%{error}"
 
+[workspace.collapsed_sessions]
+en = "%{sessions} sessions, %{agents} agents running"
+zh-CN = "%{sessions} 个会话，%{agents} 个 agent 运行中"
+
+[workspace.collapsed_sessions_no_agent]
+en = "%{sessions} sessions, no agent running"
+zh-CN = "%{sessions} 个会话，没有运行中的 agent"
+
 [workspace.change_count]
 en = "±%{count}"
 zh-CN = "±%{count}"

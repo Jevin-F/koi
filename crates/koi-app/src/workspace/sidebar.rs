@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::menu::{DropdownMenu, PopupMenu, PopupMenuItem};
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme, Icon, IconName, Sizable, StyledExt, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
@@ -14,6 +15,7 @@ use koi_core::{Agent, Project, SessionId, SessionRecord};
 use rust_i18n::t;
 
 use super::drag::{self, Dragged};
+use super::status::Status;
 use super::{AddProject, WorkspaceView};
 
 /// Narrowest the menu for starting an agent gets.
@@ -234,6 +236,7 @@ impl WorkspaceView {
             .map(|session| session.id)
             .collect();
         let unseen = sessions.iter().any(|&id| self.is_unseen(id));
+        let summary = Status::summary(sessions.iter().map(|&id| self.status(id, cx)));
         let theme = cx.theme();
         h_flex()
             .id(("project", ix))
@@ -298,14 +301,24 @@ impl WorkspaceView {
                     })),
             )
             .when(project.collapsed && !sessions.is_empty(), |row| {
+                let (agents, tooltip) = match summary {
+                    Some((_, agents)) => (agents, "workspace.collapsed_sessions"),
+                    None => (0, "workspace.collapsed_sessions_no_agent"),
+                };
+                let tooltip: SharedString =
+                    t!(tooltip, sessions = sessions.len(), agents = agents).into();
                 row.child(
-                    div()
+                    h_flex()
+                        .id(("project-sessions", ix))
                         .flex_none()
                         .px_1p5()
+                        .gap_1()
                         .rounded_full()
                         .bg(theme.sidebar_accent)
                         .text_xs()
                         .text_color(theme.muted_foreground)
+                        .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
+                        .when_some(summary, |pill, (status, _)| pill.child(status.dot(cx)))
                         .child(sessions.len().to_string()),
                 )
             })
