@@ -556,8 +556,14 @@ impl WorkspaceView {
     }
 
     fn close_session(&mut self, id: SessionId, window: &mut Window, cx: &mut Context<Self>) {
-        self.workspace.remove_session(id);
-        self.end_sessions(vec![id], window, cx);
+        self.end_sessions(
+            |workspace| {
+                workspace.remove_session(id);
+                vec![id]
+            },
+            window,
+            cx,
+        );
         self.update_badge();
         self.after_tab_change(window, cx);
     }
@@ -600,8 +606,7 @@ impl WorkspaceView {
     }
 
     fn remove_project(&mut self, root: &Path, window: &mut Window, cx: &mut Context<Self>) {
-        let ids = self.workspace.remove_project(root);
-        self.end_sessions(ids, window, cx);
+        self.end_sessions(|workspace| workspace.remove_project(root), window, cx);
         self.worktrees.remove(root);
         self.folders.remove(root);
         self.forget_git_dir(root);
@@ -641,8 +646,7 @@ impl WorkspaceView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let ids = self.workspace.remove_sessions_in(&dir);
-        self.end_sessions(ids, window, cx);
+        self.end_sessions(|workspace| workspace.remove_sessions_in(&dir), window, cx);
         self.after_tab_change(window, cx);
         let task = cx.background_spawn({
             let project = project.clone();

@@ -4,6 +4,8 @@
 //! A process started with `nohup` or detached from its shell is handed to
 //! `launchd` and no longer runs below the terminal. Every session's
 //! environment therefore carries a [`Tag`], which such processes inherit.
+//! A shared Codex server passes its own tag to commands from many
+//! conversations, so those commands are identified by conversation instead.
 
 use std::collections::{HashMap, HashSet};
 use std::fmt;
@@ -11,7 +13,7 @@ use std::io;
 use std::process::Command;
 use std::time::Duration;
 
-use crate::resources::{ProcessTable, Usage, runs};
+use crate::resources::{Process, ProcessTable, Usage, runs};
 use crate::{Agent, SessionId, process_stop};
 
 /// Environment variable holding the [`Tag`] of the session a process
@@ -57,10 +59,12 @@ impl fmt::Display for Tag {
 
 /// A session as Koi runs it: its tag and its terminal's process, if the
 /// terminal is still open.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct Owner {
     pub tag: Tag,
     pub root: Option<u32>,
+    /// Saved Codex conversation, including when resumed through a shared server.
+    pub codex_thread: Option<String>,
 }
 
 /// TCP ports each process listens on.
@@ -123,19 +127,107 @@ fn parse_ports(output: &str) -> Ports {
     ports
 }
 
-/// The processes a session started: its terminal's, if still open, and
-/// every process carrying its tag. Stopping their families ends them all.
-pub fn session_roots(table: &ProcessTable, owner: Owner) -> Vec<u32> {
-    owner
-        .root
+/// Roots to use both when listing services and when closing sessions.
+/// A shared server belongs to no one session. Each of its commands can
+/// belong to a different one.
+fn session_roots(table: &ProcessTable, owners: &[Owner]) -> HashMap<u32, Tag> {
+    let mut roots = HashMap::new();
+    let mut servers = HashMap::new();
+    let mut untagged_orphans = HashSet::new();
+    for process in table.processes() {
+        if process.shared {
+            servers.insert(process.pid, process.tag);
+        } else if let Some(tag) = process.tag {
+            roots.insert(process.pid, tag);
+        } else if process.parent == 1 {
+            untagged_orphans.insert(process.pid);
+        }
+    }
+
+    let mut conversations = HashMap::new();
+    for owner in owners {
+        if let Some(pid) = owner.root
+            && !servers.contains_key(&pid)
+        {
+            roots.insert(pid, owner.tag);
+        }
+        if let Some(thread) = owner.codex_thread.as_deref() {
+            conversations
+                .entry(thread)
+                .and_modify(|tag| *tag = None)
+                .or_insert(Some(owner.tag));
+        }
+    }
+
+    for job in table.processes().iter().filter(|job| !job.shared) {
+        let server = servers.get(&job.parent);
+        // A detached job may have moved to launchd. If its launcher lost
+        // its environment, claim only the tagged child. A standalone agent's
+        // own tag still works before it reports its first conversation.
+        let detached = job.tag.is_some_and(|tag| job.parent != tag.app)
+            && job.codex_thread.as_deref().is_some_and(|thread| {
+                conversations.contains_key(thread) || servers.values().any(|t| *t == job.tag)
+            })
+            && (job.parent == 1 || untagged_orphans.contains(&job.parent));
+        if server.is_none() && !detached {
+            continue;
+        }
+
+        let mut family = table.descendants(job.pid);
+        family.push(job);
+        for process in &family {
+            roots.remove(&process.pid);
+        }
+        if let Some(tag) = command_owner(table, &family, server.copied().flatten(), &conversations)
+        {
+            roots.insert(job.pid, tag);
+        }
+    }
+    roots
+}
+
+/// npm can overwrite its environment. Accept a single conversation for
+/// the whole command, keeping processes of another running Koi separate.
+fn command_owner(
+    table: &ProcessTable,
+    family: &[&Process],
+    server_tag: Option<Tag>,
+    conversations: &HashMap<&str, Option<Tag>>,
+) -> Option<Tag> {
+    let mut threads = family
+        .iter()
+        .filter_map(|process| process.codex_thread.as_deref());
+    let thread = threads.next()?;
+    let tag = conversations.get(thread).copied().flatten()?;
+    if threads.any(|other| other != thread) {
+        return None;
+    }
+    let mut inherited = family
+        .iter()
+        .filter_map(|process| process.tag)
+        .chain(server_tag);
+    inherited
+        .all(|other| other.app == tag.app || !is_koi(table, other.app))
+        .then_some(tag)
+}
+
+/// Processes to stop for `ids`, resolving shared commands against all
+/// sessions before selecting the ones that are closing.
+pub fn session_targets(
+    table: &ProcessTable,
+    owners: &[Owner],
+    ids: &[SessionId],
+) -> Vec<process_stop::Target> {
+    let tags: HashSet<_> = owners
+        .iter()
+        .filter(|owner| ids.contains(&owner.tag.session))
+        .map(|owner| owner.tag)
+        .collect();
+    let roots: Vec<_> = session_roots(table, owners)
         .into_iter()
-        .chain(
-            table
-                .tags()
-                .filter(|(_, tag)| *tag == Some(owner.tag))
-                .map(|(pid, _)| pid),
-        )
-        .collect()
+        .filter_map(|(pid, tag)| tags.contains(&tag).then_some(pid))
+        .collect();
+    process_stop::targets(table, &roots)
 }
 
 /// The background services of `owners`, sessions of the Koi with pid
@@ -152,16 +244,16 @@ pub fn find(
     agents: &[Agent],
     app: u32,
 ) -> Vec<Group> {
+    let roots = session_roots(table, owners);
     let mut groups: Vec<Group> = owners
         .iter()
         .map(|owner| Group {
             source: Source::Session(owner.tag.session),
-            services: session_services(table, ports, *owner, agents),
+            services: session_services(table, ports, owner, &roots, agents),
         })
         .collect();
-    let leftover: Vec<u32> = table
-        .tags()
-        .filter_map(|(pid, tag)| Some((pid, tag?)))
+    let leftover: Vec<u32> = roots
+        .into_iter()
         .filter(|(_, tag)| tag.app != app && !is_koi(table, tag.app))
         .map(|(pid, _)| pid)
         .collect();
@@ -188,11 +280,16 @@ pub fn stop(services: &[Service], grace: Duration) -> io::Result<()> {
 fn session_services(
     table: &ProcessTable,
     ports: &Ports,
-    owner: Owner,
+    owner: &Owner,
+    roots: &HashMap<u32, Tag>,
     agents: &[Agent],
 ) -> Vec<Service> {
     let attached = family_of(table, &owner.root.into_iter().collect::<Vec<_>>());
-    let members = family_of(table, &session_roots(table, owner));
+    let owned: Vec<_> = roots
+        .iter()
+        .filter_map(|(&pid, &tag)| (tag == owner.tag).then_some(pid))
+        .collect();
+    let members = family_of(table, &owned);
     let candidates: HashSet<u32> = members
         .into_iter()
         .filter(|pid| Some(*pid) != owner.root)
@@ -310,6 +407,7 @@ mod tests {
                 session: session("1"),
             },
             root: Some(100),
+            codex_thread: None,
         }]
     }
 
@@ -360,8 +458,147 @@ mod tests {
 
     #[test]
     fn roots_cover_the_terminal_and_tagged_processes() {
-        let mut roots = session_roots(&table(), owners()[0]);
-        roots.sort_unstable();
-        assert_eq!(roots, [100, 100, 101, 102, 103, 104, 300, 301]);
+        let table = table();
+        assert_eq!(
+            session_targets(&table, &owners(), &[session("1")]),
+            process_stop::targets(&table, &[100, 300])
+        );
+    }
+
+    fn codex_owner(id: &str, pid: u32, thread: &str) -> Owner {
+        Owner {
+            tag: Tag {
+                app: APP,
+                session: session(id),
+            },
+            root: Some(pid),
+            codex_thread: Some(thread.to_owned()),
+        }
+    }
+
+    #[test]
+    fn shared_server_commands_follow_their_conversation_even_when_only_a_child_reports_it() {
+        let mut table = ProcessTable::parse(
+            "100 50 1 0.0 /bin/zsh\n\
+             200 50 1 0.0 /bin/zsh\n\
+             300 1 1 0.0 /opt/codex app-server --listen unix\n\
+             301 1 1 0.0 /opt/codex app-server daemon\n\
+             302 300 1 0.0 /opt/codex-code-mode-host --listen unix\n\
+             310 300 2 0.0 npm run dev\n\
+             311 310 3 0.5 node vite\n\
+             312 311 4 0.5 esbuild\n\
+             320 300 5 1.0 cargo watch\n\
+             330 300 1 0.0 node other.js\n",
+        );
+        table.read_tags(
+            "300 /opt/codex app-server --listen unix KOI_SESSION=50:1\n\
+             301 /opt/codex app-server daemon KOI_SESSION=50:1\n\
+             302 /opt/codex-code-mode-host --listen unix KOI_SESSION=50:1\n\
+             310 npm run dev   \n\
+             311 node vite KOI_SESSION=50:1 CODEX_THREAD_ID=second\n\
+             312 esbuild CODEX_THREAD_ID=second KOI_SESSION=50:1\n\
+             320 cargo watch KOI_SESSION=50:1 CODEX_THREAD_ID=first\n\
+             330 node other.js KOI_SESSION=50:1 CODEX_THREAD_ID=unknown\n",
+        );
+        let owners = [
+            codex_owner("1", 100, "first"),
+            codex_owner("2", 200, "second"),
+        ];
+        let ports = Ports::from([(311, vec![5174])]);
+        let groups = find(&table, &ports, &owners, &agents(), APP);
+        assert_eq!(groups.len(), 2);
+        assert_eq!(groups[0].source, Source::Session(session("1")));
+        assert_eq!(pids(&groups[0]), [320]);
+        assert_eq!(groups[1].source, Source::Session(session("2")));
+        assert_eq!(pids(&groups[1]), [310]);
+        let service = &groups[1].services[0];
+        assert_eq!(service.command, "npm run dev");
+        assert_eq!(service.ports, [5174]);
+        assert_eq!(service.usage.memory, 9 * 1024);
+        assert_eq!(
+            session_targets(&table, &owners, &[session("1")]),
+            process_stop::targets(&table, &[100, 320])
+        );
+        assert_eq!(
+            session_targets(&table, &owners, &[session("2")]),
+            process_stop::targets(&table, &[200, 310])
+        );
+    }
+
+    #[test]
+    fn reparented_commands_keep_their_conversation_without_claiming_another_kois_work() {
+        let mut table = ProcessTable::parse(
+            "60 1 1 0.0 /opt/koi\n\
+             100 50 1 0.0 /bin/zsh\n\
+             200 50 1 0.0 /bin/zsh\n\
+             300 1 1 0.0 codex app-server --listen unix\n\
+             310 1 1 0.0 server\n\
+             311 310 1 0.0 worker\n\
+             320 1 1 0.0 unknown\n\
+             330 1 1 0.0 standalone\n\
+             340 1 1 0.0 foreign\n\
+             350 1 1 0.0 npm run dev\n\
+             351 350 1 0.0 node vite\n",
+        );
+        table.read_tags(
+            "300 codex app-server --listen unix KOI_SESSION=50:1\n\
+             310 server KOI_SESSION=50:1 CODEX_THREAD_ID=second\n\
+             311 worker KOI_SESSION=50:1\n\
+             320 unknown KOI_SESSION=50:1 CODEX_THREAD_ID=unrelated\n\
+             330 standalone KOI_SESSION=50:2 CODEX_THREAD_ID=new\n\
+             340 foreign KOI_SESSION=60:2 CODEX_THREAD_ID=second\n\
+             351 node vite KOI_SESSION=50:1 CODEX_THREAD_ID=second\n",
+        );
+        let owners = [
+            codex_owner("1", 100, "first"),
+            codex_owner("2", 200, "second"),
+        ];
+        let groups = find(&table, &Ports::new(), &owners, &agents(), APP);
+        assert_eq!(groups.len(), 1);
+        assert_eq!(groups[0].source, Source::Session(session("2")));
+        assert_eq!(pids(&groups[0]), [310, 330, 351]);
+        assert_eq!(
+            session_targets(&table, &owners, &[session("1")]),
+            process_stop::targets(&table, &[100])
+        );
+        assert_eq!(
+            session_targets(&table, &owners, &[session("2")]),
+            process_stop::targets(&table, &[200, 310, 330, 351])
+        );
+    }
+
+    #[test]
+    fn shared_infrastructure_and_ambiguous_jobs_are_never_session_targets() {
+        let mut table = ProcessTable::parse(
+            "100 50 1 0.0 /bin/zsh\n\
+             200 50 1 0.0 /bin/zsh\n\
+             300 100 1 0.0 codex app-server --listen unix\n\
+             301 300 1 0.0 node unknown.js\n\
+             302 300 1 0.0 node duplicate.js\n\
+             303 300 1 0.0 node mixed.js\n\
+             304 303 1 0.0 node child.js\n\
+             400 1 1 0.0 codex app-server daemon\n",
+        );
+        table.read_tags(
+            "300 codex app-server --listen unix KOI_SESSION=50:1\n\
+             301 node unknown.js KOI_SESSION=50:1\n\
+             302 node duplicate.js KOI_SESSION=50:1 CODEX_THREAD_ID=shared\n\
+             303 node mixed.js KOI_SESSION=50:1 CODEX_THREAD_ID=shared\n\
+             304 node child.js CODEX_THREAD_ID=other\n\
+             400 codex app-server daemon KOI_SESSION=40:9\n",
+        );
+        let owners = [
+            codex_owner("1", 100, "shared"),
+            codex_owner("2", 200, "shared"),
+        ];
+        let ports = Ports::from([(301, vec![3000]), (302, vec![5174])]);
+        assert!(find(&table, &ports, &owners, &agents(), APP).is_empty());
+        assert_eq!(
+            session_targets(&table, &owners, &[session("1"), session("2")]),
+            process_stop::targets(&table, &[100, 200])
+        );
+        let groups = find(&table, &ports, &owners[..1], &agents(), APP);
+        assert_eq!(groups.len(), 1);
+        assert_eq!(pids(&groups[0]), [302]);
     }
 }

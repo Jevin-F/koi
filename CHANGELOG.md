@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- Background services started through a shared Codex server follow the
+  conversation that launched them. Closing a session leaves the shared
+  server and other conversations' services running.
+
 ## 0.1.5
 
 ### Added

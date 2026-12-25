@@ -3,26 +3,26 @@
 //! session is closed, and when Koi quits.
 
 use gpui_kit::*;
-use koi_core::SessionId;
 use koi_core::process_stop::{self, GRACE, Target};
 use koi_core::resources::ProcessTable;
-use koi_core::services::session_roots;
+use koi_core::services::{Owner, session_targets};
+use koi_core::{SessionId, Workspace};
 use rust_i18n::t;
 
 use super::WorkspaceView;
 
 impl WorkspaceView {
-    /// Closes the terminals of sessions `ids` and stops every process they
-    /// started, in the background.
+    /// Captures conversation ids before removing the sessions, then closes
+    /// their terminals and stops their processes in the background.
     pub(super) fn end_sessions(
         &mut self,
-        ids: Vec<SessionId>,
+        remove: impl FnOnce(&mut Workspace) -> Vec<SessionId>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        // Listed before the terminals close, while the processes still run
-        // below them.
-        let targets = self.targets(&ids, cx);
+        let owners = self.owners(cx);
+        let ids = remove(&mut self.workspace);
+        let targets = targets(&owners, &ids);
         for id in &ids {
             self.running.remove(id);
         }
@@ -43,26 +43,18 @@ impl WorkspaceView {
         cx.on_app_quit(|this, cx| {
             let ids: Vec<SessionId> = this.running.keys().copied().collect();
             // Nothing is left to report a failure in.
-            let _ = this
-                .targets(&ids, cx)
+            let _ = targets(&this.owners(cx), &ids)
                 .and_then(|targets| process_stop::stop(&targets, GRACE));
             async {}
         })
         .detach();
     }
+}
 
-    /// The processes of sessions `ids` as they run now: those below their
-    /// terminals and those that left them but carry their tag.
-    fn targets(&self, ids: &[SessionId], cx: &App) -> std::io::Result<Vec<Target>> {
-        let owners: Vec<_> = ids.iter().filter_map(|id| self.owner(*id, cx)).collect();
-        if owners.is_empty() {
-            return Ok(Vec::new());
-        }
-        let table = ProcessTable::read()?;
-        let roots: Vec<u32> = owners
-            .into_iter()
-            .flat_map(|owner| session_roots(&table, owner))
-            .collect();
-        Ok(process_stop::targets(&table, &roots))
+/// List the processes while they are still below their terminals.
+fn targets(owners: &[Owner], ids: &[SessionId]) -> std::io::Result<Vec<Target>> {
+    if ids.is_empty() || owners.is_empty() {
+        return Ok(Vec::new());
     }
+    Ok(session_targets(&ProcessTable::read()?, owners, ids))
 }

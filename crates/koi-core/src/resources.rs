@@ -28,13 +28,18 @@ impl std::ops::Add for Usage {
     }
 }
 
-struct Process {
-    pid: u32,
-    parent: u32,
+/// Process identity and session markers from one snapshot.
+pub(crate) struct Process {
+    pub(crate) pid: u32,
+    pub(crate) parent: u32,
     usage: Usage,
     command: String,
     /// The session tag in its environment; unreadable for system programs.
-    tag: Option<Tag>,
+    pub(crate) tag: Option<Tag>,
+    /// Codex sets this on commands it runs on behalf of a conversation.
+    pub(crate) codex_thread: Option<String>,
+    /// A shared launcher is never part of a single terminal's process tree.
+    pub(crate) shared: bool,
 }
 
 /// A snapshot of the running processes.
@@ -52,28 +57,32 @@ impl ProcessTable {
         Ok(table)
     }
 
-    /// Takes the session tags from lines of `pid command environment`, as
+    /// Takes session markers from lines of `pid command environment`, as
     /// `ps -E` prints them. Only the part after the known command line is
     /// searched, so a tag passed as an argument is not taken for one.
     pub(crate) fn read_tags(&mut self, output: &str) {
         let prefix = format!("{SESSION_ENV}=");
-        let tags: HashMap<u32, Tag> = output
+        let lines: HashMap<u32, &str> = output
             .lines()
             .filter_map(|line| {
-                let line = line.trim_start();
-                let (pid, rest) = line.split_once(char::is_whitespace)?;
-                let pid: u32 = pid.parse().ok()?;
-                let command = self.command(pid)?;
-                let environment = rest.trim_start().strip_prefix(command)?;
-                let tag = environment
-                    .split_whitespace()
-                    .find_map(|word| word.strip_prefix(&prefix))
-                    .and_then(Tag::parse)?;
-                Some((pid, tag))
+                let (pid, rest) = line.trim_start().split_once(char::is_whitespace)?;
+                Some((pid.parse().ok()?, rest.trim_start()))
             })
             .collect();
         for process in &mut self.processes {
-            process.tag = tags.get(&process.pid).copied();
+            let environment = lines
+                .get(&process.pid)
+                .and_then(|line| line.strip_prefix(&process.command))
+                .filter(|rest| rest.starts_with(char::is_whitespace))
+                .unwrap_or_default();
+            let value = |key: &str| {
+                environment
+                    .split_whitespace()
+                    .find_map(|word| word.strip_prefix(key))
+                    .filter(|value| !value.is_empty())
+            };
+            process.tag = value(&prefix).and_then(Tag::parse);
+            process.codex_thread = value("CODEX_THREAD_ID=").map(str::to_owned);
         }
     }
 
@@ -82,12 +91,18 @@ impl ProcessTable {
         let processes: Vec<Process> = output
             .lines()
             .filter_map(|line| {
-                let mut fields = line.split_whitespace();
-                let pid = fields.next()?.parse().ok()?;
-                let parent = fields.next()?.parse().ok()?;
-                let rss_kib: u64 = fields.next()?.parse().ok()?;
-                let cpu = fields.next()?.parse().ok()?;
-                let command = fields.collect::<Vec<_>>().join(" ");
+                // Keep the command's internal spaces to match it in ps -E.
+                let mut rest = line.trim_start();
+                let mut field = || {
+                    let (word, tail) = rest.split_once(char::is_whitespace)?;
+                    rest = tail.trim_start();
+                    Some(word)
+                };
+                let pid = field()?.parse().ok()?;
+                let parent = field()?.parse().ok()?;
+                let rss_kib: u64 = field()?.parse().ok()?;
+                let cpu = field()?.parse().ok()?;
+                let command = rest.trim_end().to_owned();
                 Some(Process {
                     pid,
                     parent,
@@ -95,14 +110,18 @@ impl ProcessTable {
                         memory: rss_kib * 1024,
                         cpu,
                     },
+                    shared: shared_launcher(&command),
                     command,
                     tag: None,
+                    codex_thread: None,
                 })
             })
             .collect();
         let mut children: HashMap<u32, Vec<usize>> = HashMap::new();
         for (ix, process) in processes.iter().enumerate() {
-            children.entry(process.parent).or_default().push(ix);
+            if !process.shared {
+                children.entry(process.parent).or_default().push(ix);
+            }
         }
         Self {
             processes,
@@ -167,15 +186,13 @@ impl ProcessTable {
             .map(|process| process.parent)
     }
 
-    /// Every process with its tag, if it carries one.
-    pub(crate) fn tags(&self) -> impl Iterator<Item = (u32, Option<Tag>)> + '_ {
-        self.processes
-            .iter()
-            .map(|process| (process.pid, process.tag))
+    /// All processes, including launchers shared by multiple sessions.
+    pub(crate) fn processes(&self) -> &[Process] {
+        &self.processes
     }
 
     /// Every process below `pid`, parents before their children.
-    fn descendants(&self, pid: u32) -> Vec<&Process> {
+    pub(crate) fn descendants(&self, pid: u32) -> Vec<&Process> {
         let mut found = Vec::new();
         let mut pending = vec![pid];
         while let Some(parent) = pending.pop() {
@@ -186,6 +203,17 @@ impl ProcessTable {
             }
         }
         found
+    }
+}
+
+/// The Codex app server and its helpers can outlive the terminal that
+/// started them and run commands for unrelated conversations.
+fn shared_launcher(command: &str) -> bool {
+    let mut words = command.split_whitespace();
+    match words.next().map(base_name) {
+        Some("codex") => words.next() == Some("app-server"),
+        Some("codex-code-mode-host") => true,
+        _ => false,
     }
 }
 
@@ -323,20 +351,23 @@ mod tests {
     #[test]
     fn reads_tags_from_the_environment_only() {
         let mut table = ProcessTable::parse(
-            "10 1 1 0.0 node server.js\n\
-             11 1 1 0.0 echo KOI_SESSION=5:7\n\
+            "10 1 1 0.0 node  server.js\n\
+             11 1 1 0.0 echo KOI_SESSION=5:7 CODEX_THREAD_ID=argument\n\
              12 1 1 0.0 sleep 9\n",
         );
         table.read_tags(
-            "   10 node server.js HOME=/x KOI_SESSION=5:7\n\
-             11 echo KOI_SESSION=5:7 HOME=/x\n\
-             12 sleep 9\n\
+            "   10 node  server.js HOME=/x KOI_SESSION=5:7 CODEX_THREAD_ID=thread-a\n\
+             11 echo KOI_SESSION=5:7 CODEX_THREAD_ID=argument HOME=/x\n\
+             12 sleep 9 CODEX_THREAD_ID=thread-b\n\
              13 gone KOI_SESSION=5:7\n",
         );
-        let tags: HashMap<u32, Option<Tag>> = table.tags().collect();
-        assert_eq!(tags[&10], Tag::parse("5:7"));
-        assert_eq!(tags[&11], None);
-        assert_eq!(tags[&12], None);
+        let processes = table.processes();
+        assert_eq!(processes[0].tag, Tag::parse("5:7"));
+        assert_eq!(processes[0].codex_thread.as_deref(), Some("thread-a"));
+        assert_eq!(processes[1].tag, None);
+        assert_eq!(processes[1].codex_thread, None);
+        assert_eq!(processes[2].tag, None);
+        assert_eq!(processes[2].codex_thread.as_deref(), Some("thread-b"));
         assert_eq!(table.parent(10), Some(1));
         assert_eq!(table.parent(13), None);
     }

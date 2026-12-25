@@ -2,7 +2,7 @@
 //! services: who owns them and how many there are.
 
 use gpui_kit::*;
-use koi_core::SessionId;
+use koi_core::integration::Integration;
 use koi_core::services::{Group, Owner, Source, Tag};
 use rust_i18n::t;
 
@@ -16,19 +16,22 @@ pub struct SourceLabel {
 }
 
 impl WorkspaceView {
-    /// Session `id` as its processes are found, if it was started.
-    pub(super) fn owner(&self, id: SessionId, cx: &App) -> Option<Owner> {
-        let running = self.running.get(&id)?;
-        Some(Owner {
-            tag: Tag::own(id),
-            root: running.view.read(cx).pid(),
-        })
-    }
-
+    /// A shared Codex conversation can be open without the activity hooks.
+    /// Use the saved conversation even after the agent returns to its shell.
     pub(super) fn owners(&self, cx: &App) -> Vec<Owner> {
-        self.running
-            .keys()
-            .filter_map(|id| self.owner(*id, cx))
+        self.workspace
+            .sessions
+            .iter()
+            .filter_map(|record| {
+                let terminal = self.running.get(&record.id)?.view.read(cx);
+                Some(Owner {
+                    tag: Tag::own(record.id),
+                    root: terminal.pid().filter(|_| terminal.exit_code().is_none()),
+                    codex_thread: Integration::Codex
+                        .conversation_id(&record.resume)
+                        .map(str::to_owned),
+                })
+            })
             .collect()
     }
 
