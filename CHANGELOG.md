@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- Enlarged terminal images stay centered and fully visible when the window
+  and image have different proportions.
+
 ## 0.1.6
 
 ### Fixed

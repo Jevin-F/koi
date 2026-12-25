@@ -77,8 +77,12 @@ impl Placement {
         let cache = RetainAllImageCache::new(cx);
         window.open_dialog(cx, move |dialog, window, _| {
             let viewport = window.viewport_size();
-            let fallback = preview.clone();
-            let loading = preview.clone();
+            let thumbnail = preview.clone();
+            let placeholder = move || {
+                fitted_image(thumbnail.clone())
+                    .debug_selector(|| "terminal-zoom-placeholder".into())
+                    .into_any_element()
+            };
             let original = source.clone();
             dialog
                 .w(viewport.width * 0.88)
@@ -87,14 +91,15 @@ impl Placement {
                 .on_close(move |_, _, cx| original.remove_asset(cx))
                 .child(
                     image_cache(cache.clone())
+                        .flex()
                         .w_full()
                         .h(viewport.height * 0.82)
                         .child(
-                            img(source.clone())
-                                .size_full()
-                                .object_fit(ObjectFit::Contain)
-                                .with_loading(move || enlarged(loading.clone()))
-                                .with_fallback(move || enlarged(fallback.clone())),
+                            fitted_image(source.clone())
+                                .id("terminal-zoom")
+                                .debug_selector(|| "terminal-zoom".into())
+                                .with_loading(placeholder.clone())
+                                .with_fallback(placeholder),
                         ),
                 )
         });
@@ -112,11 +117,15 @@ impl Placement {
     }
 }
 
-fn enlarged(image: Arc<RenderImage>) -> AnyElement {
-    img(image)
+fn fitted_image(source: impl Into<ImageSource>) -> Img {
+    // Keep the image's intrinsic aspect ratio from expanding its layout
+    // outside the dialog before object-fit can scale the pixels.
+    img(source)
+        .flex()
         .size_full()
+        .min_w_0()
+        .min_h_0()
         .object_fit(ObjectFit::Contain)
-        .into_any_element()
 }
 
 impl TerminalView {
