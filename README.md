@@ -16,6 +16,12 @@ A native macOS app for running and watching many CLI coding agents
 - **Browse and edit files** of the project beside the agent.
 - **Pick up past conversations.** Search earlier agent sessions and resume
   one in a new tab.
+- **Preview images in Codex.** Click an image link to see it beside the
+  conversation. Command-click a local image link to open the original,
+  or a web address to open it in your browser.
+- **Inspect thumbnails.** Paste a screenshot or drop an image into the
+  Codex prompt. Click a thumbnail in the prompt or conversation to enlarge
+  it, then press Escape or click outside to return.
 - **Keep background services in check.** See the dev servers and watchers
   agents leave running, with their ports, and stop them in one click.
 

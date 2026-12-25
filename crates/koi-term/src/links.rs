@@ -1,18 +1,60 @@
-//! Web links in terminal output: hyperlinks set by programs (OSC 8) and
-//! addresses written in the text, which may wrap across rows.
+//! Terminal hyperlinks (OSC 8) and web addresses written in the text.
+
+use std::path::PathBuf;
 
 use alacritty_terminal::event::EventListener;
 use alacritty_terminal::grid::Dimensions;
 use alacritty_terminal::index::{Column, Line, Point};
 use alacritty_terminal::term::Term;
 use alacritty_terminal::term::cell::Flags;
+use url::Url;
 
-/// The web address at `point`, if any. Only `http` and `https` addresses
-/// count, so clicking output cannot open other kinds of links.
-pub fn link_at<T: EventListener>(term: &Term<T>, point: Point) -> Option<String> {
+/// A browser destination or a local file with a normalized file URL.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Link {
+    Web(String),
+    File { path: PathBuf, url: String },
+}
+
+/// Only explicit hyperlinks can name a file. Codex includes the host in
+/// its file URLs, which must match this computer before we use the path.
+fn hyperlink(uri: &str) -> Option<Link> {
+    if is_web(uri) {
+        return Some(Link::Web(uri.to_owned()));
+    }
+    let (host, path) = uri.strip_prefix("file://")?.split_once('/')?;
+    if !host.is_empty()
+        && !host.eq_ignore_ascii_case("localhost")
+        && !host.eq_ignore_ascii_case(gethostname::gethostname().to_str()?)
+    {
+        return None;
+    }
+    if path.starts_with(['/', '\\']) || path.contains(char::is_control) {
+        return None;
+    }
+    let url = Url::parse(&format!("file:///{path}")).ok()?;
+    let path = url.to_file_path().ok()?;
+    let text = path.to_str()?;
+    if text.contains(char::is_control) || text.starts_with("//") {
+        return None;
+    }
+    let url = Url::from_file_path(&path).ok()?.into();
+    Some(Link::File { path, url })
+}
+
+/// Finds the destination under either half of a wide character.
+pub fn link_at<T: EventListener>(term: &Term<T>, mut point: Point) -> Option<Link> {
     let grid = term.grid();
+    if point.column.0 > 0 && grid[point].flags.contains(Flags::WIDE_CHAR_SPACER) {
+        point.column -= 1;
+    }
     if let Some(link) = grid[point].hyperlink() {
-        return is_web(link.uri()).then(|| link.uri().to_owned());
+        return hyperlink(link.uri());
+    }
+    // Plain addresses end at whitespace or a non-ASCII character. Avoid
+    // rebuilding a wrapped line on hover when this cell cannot be part of it.
+    if !grid[point].c.is_ascii_graphic() {
+        return None;
     }
     let last = Column(grid.columns() - 1);
     let wraps = |line: Line| grid[line][last].flags.contains(Flags::WRAPLINE);
@@ -42,7 +84,7 @@ pub fn link_at<T: EventListener>(term: &Term<T>, point: Point) -> Option<String>
         }
         line += 1;
     }
-    url_at(&text, at?).map(str::to_owned)
+    url_at(&text, at?).map(|url| Link::Web(url.to_owned()))
 }
 
 fn is_web(uri: &str) -> bool {
@@ -131,32 +173,75 @@ mod tests {
     fn addresses_may_wrap_across_rows() {
         let term = term("go https://koi.dev/long/path ok", 12);
         assert_eq!(
-            link_at(&term, at(1, 2)).as_deref(),
-            Some("https://koi.dev/long/path")
+            link_at(&term, at(1, 2)),
+            Some(Link::Web("https://koi.dev/long/path".into()))
         );
         assert_eq!(
-            link_at(&term, at(0, 5)).as_deref(),
-            Some("https://koi.dev/long/path")
+            link_at(&term, at(0, 5)),
+            Some(Link::Web("https://koi.dev/long/path".into()))
         );
         assert_eq!(link_at(&term, at(0, 0)), None);
     }
 
     #[test]
-    fn program_hyperlinks_win_and_must_be_web_links() {
+    fn program_hyperlinks_win_and_remote_files_are_ignored() {
         let term = term(
-            "\x1b]8;;https://koi.dev/docs\x1b\\docs\x1b]8;;\x1b\\ \x1b]8;;file:///etc/passwd\x1b\\file\x1b]8;;\x1b\\",
+            "\x1b]8;;https://koi.dev/docs\x1b\\docs\x1b]8;;\x1b\\ \x1b]8;;file://remote.invalid/a.png\x1b\\file\x1b]8;;\x1b\\",
             40,
         );
         assert_eq!(
-            link_at(&term, at(0, 1)).as_deref(),
-            Some("https://koi.dev/docs")
+            link_at(&term, at(0, 1)),
+            Some(Link::Web("https://koi.dev/docs".into()))
         );
         assert_eq!(link_at(&term, at(0, 6)), None);
     }
 
     #[test]
+    fn codex_file_links_open_on_either_half_of_a_chinese_label() {
+        for host in [
+            "".to_owned(),
+            "localhost".to_owned(),
+            gethostname::gethostname().into_string().unwrap(),
+        ] {
+            let output =
+                format!("\x1b]8;;file://{host}/repo/a%20b.png#L12\x07高清图\x1b]8;;\x07 end");
+            let term = term(&output, 24);
+            for column in 0..6 {
+                assert_eq!(
+                    link_at(&term, at(0, column)),
+                    Some(Link::File {
+                        path: PathBuf::from("/repo/a b.png"),
+                        url: "file:///repo/a%20b.png".into(),
+                    })
+                );
+            }
+            assert_eq!(link_at(&term, at(0, 7)), None);
+        }
+    }
+
+    #[test]
+    fn file_links_require_an_explicit_local_destination() {
+        for url in [
+            "file:///repo/%00.png",
+            "file:////other/path",
+            "javascript:alert(1)",
+            "data:,hello",
+            "ssh://host/path",
+        ] {
+            assert_eq!(hyperlink(url), None);
+        }
+        assert_eq!(link_at(&term("file:///a.png", 20), at(0, 9)), None);
+    }
+
+    #[test]
     fn wide_characters_keep_columns_aligned() {
         let term = term("中文 https://a.dev", 30);
-        assert_eq!(link_at(&term, at(0, 6)).as_deref(), Some("https://a.dev"));
+        for column in 0..5 {
+            assert_eq!(link_at(&term, at(0, column)), None);
+        }
+        assert_eq!(
+            link_at(&term, at(0, 6)),
+            Some(Link::Web("https://a.dev".into()))
+        );
     }
 }

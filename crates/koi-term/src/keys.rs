@@ -10,6 +10,14 @@ use crate::Modifiers;
 
 const ESC: u8 = 0x1b;
 
+/// Command-C for an application that handles mouse selection and has
+/// requested enhanced keyboard input. Never fall back to Ctrl-C (SIGINT).
+pub fn encode_copy(mode: TermMode) -> Option<&'static [u8]> {
+    // Kitty keyboard protocol: Unicode 'c' (99), Super (8) plus one.
+    (mode.intersects(TermMode::MOUSE_MODE) && mode.contains(TermMode::DISAMBIGUATE_ESC_CODES))
+        .then_some(b"\x1b[99;9u")
+}
+
 /// Encodes a key press. `key` uses GPUI key names (`"enter"`, `"up"`, `"a"`).
 /// Returns `None` for keys the terminal has no encoding for.
 pub fn encode_key(key: &str, mods: Modifiers, mode: TermMode) -> Option<Vec<u8>> {
@@ -178,6 +186,16 @@ mod tests {
 
     fn kitty(key: &str, mods: Modifiers) -> Vec<u8> {
         encode_key(key, mods, TermMode::DISAMBIGUATE_ESC_CODES).expect("key has an encoding")
+    }
+
+    #[test]
+    fn copy_is_only_forwarded_to_apps_handling_mouse_and_enhanced_keys() {
+        let keyboard = TermMode::DISAMBIGUATE_ESC_CODES;
+        let mouse = TermMode::MOUSE_MOTION;
+        for mode in [TermMode::empty(), keyboard, mouse] {
+            assert_eq!(encode_copy(mode), None);
+        }
+        assert_eq!(encode_copy(keyboard | mouse).unwrap(), b"\x1b[99;9u");
     }
 
     #[test]

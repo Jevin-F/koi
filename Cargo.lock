@@ -3647,7 +3647,10 @@ name = "koi-term"
 version = "0.1.4"
 dependencies = [
  "alacritty_terminal",
+ "base64 0.22.1",
+ "gethostname",
  "portable-pty",
+ "url",
 ]
 
 [[package]]

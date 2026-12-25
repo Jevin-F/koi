@@ -1,9 +1,13 @@
 //! A terminal view: renders a [`Session`] and forwards keyboard, mouse and
 //! clipboard input to it.
 
+mod attachments;
 mod keyboard;
 mod mouse;
 mod paint;
+mod pictures;
+#[cfg(test)]
+mod tests;
 
 use std::io;
 
@@ -13,8 +17,8 @@ use gpui_kit::*;
 use koi_term::state::grid::Scroll;
 use koi_term::state::term::TermMode;
 use koi_term::{
-    CommandBuilder, GridSize, Palette, ProgramStatus, Session, SessionEvent, encode_paste,
-    recent_line, submitted_line,
+    CommandBuilder, CursorIcon, GridSize, Palette, ProgramStatus, Session, SessionEvent,
+    encode_copy, recent_line, submitted_line,
 };
 use rust_i18n::t;
 
@@ -58,6 +62,13 @@ pub struct TerminalView {
     /// Set once the process exits, with its exit code when known.
     exit_code: Option<Option<u32>>,
     selecting: bool,
+    requested_pointer: CursorIcon,
+    pointer: CursorStyle,
+    /// Koi consumed the press, so the terminal must not see its release.
+    consumed_press: bool,
+    pictures: Vec<pictures::Placement>,
+    picture_resize: Option<pictures::Resize>,
+    attachments: attachments::Attachments,
     /// The cell of the last mouse event reported to the application.
     last_reported: Option<CellHit>,
     /// Scroll-wheel movement not yet amounting to a whole line.
@@ -82,6 +93,12 @@ impl TerminalView {
     }
 
     fn new(session: Session, palette: Palette, cx: &mut Context<Self>) -> Self {
+        cx.on_release(|view, cx| {
+            for placement in view.pictures.drain(..) {
+                placement.release(cx);
+            }
+        })
+        .detach();
         cx.observe_global::<Theme>(|this, cx| {
             let palette = theme_palette(cx);
             if this.palette != palette {
@@ -107,6 +124,12 @@ impl TerminalView {
             marked_text: None,
             exit_code: None,
             selecting: false,
+            requested_pointer: CursorIcon::Default,
+            pointer: CursorStyle::IBeam,
+            consumed_press: false,
+            pictures: Vec::new(),
+            picture_resize: None,
+            attachments: attachments::Attachments::default(),
             last_reported: None,
             scroll_remainder: 0.,
             _pump: pump,
@@ -143,7 +166,12 @@ impl TerminalView {
             match event {
                 SessionEvent::Title(title) => cx.emit(TerminalEvent::TitleChanged(title)),
                 SessionEvent::Copy(text) => cx.write_to_clipboard(ClipboardItem::new_string(text)),
+                SessionEvent::Pictures(pictures) => self.set_pictures(pictures, cx),
+                SessionEvent::MouseCursor(icon) => self.requested_pointer = icon,
                 SessionEvent::ProgramStatus(status) => {
+                    if status.gone() {
+                        self.requested_pointer = CursorIcon::Default;
+                    }
                     cx.emit(TerminalEvent::ProgramStatus(status))
                 }
                 SessionEvent::Exited(code) => {
@@ -171,17 +199,16 @@ impl TerminalView {
     }
 
     fn copy(&mut self, _: &Copy, _: &mut Window, cx: &mut Context<Self>) {
-        if let Some(text) = self.session.term().selection_to_string() {
-            cx.write_to_clipboard(ClipboardItem::new_string(text));
-        }
-    }
-
-    fn paste(&mut self, _: &Paste, _: &mut Window, cx: &mut Context<Self>) {
-        let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) else {
-            return;
+        let (selection, mode) = {
+            let term = self.session.term();
+            (term.selection_to_string(), *term.mode())
         };
-        let bracketed = self.mode().contains(TermMode::BRACKETED_PASTE);
-        self.send_input(&encode_paste(&text, bracketed), cx);
+        if let Some(text) = selection {
+            cx.write_to_clipboard(ClipboardItem::new_string(text));
+        } else if let Some(key) = encode_copy(mode) {
+            // Codex paints its own selection and replies with OSC 52.
+            self.session.write(key);
+        }
     }
 }
 
@@ -219,8 +246,11 @@ fn theme_palette(cx: &App) -> Palette {
 }
 
 impl Render for TerminalView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let view = cx.entity();
+        if let Some(hit) = self.hit(window.mouse_position()) {
+            self.pointer = self.pointer_style(hit);
+        }
         let exit_notice = self.exit_code.map(|code| match code {
             Some(code) => t!("terminal.exited_with_code", code = code),
             None => t!("terminal.exited"),
@@ -230,9 +260,10 @@ impl Render for TerminalView {
             .size_full()
             .track_focus(&self.focus)
             .key_context(CONTEXT)
-            .cursor(CursorStyle::IBeam)
+            .cursor(self.pointer)
             .on_action(cx.listener(Self::copy))
             .on_action(cx.listener(Self::paste))
+            .on_drop(cx.listener(Self::drop_images))
             .on_key_down(cx.listener(Self::on_key_down))
             .on_mouse_move(cx.listener(Self::on_mouse_move))
             .on_scroll_wheel(cx.listener(Self::on_scroll_wheel));

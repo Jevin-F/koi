@@ -1,5 +1,7 @@
 //! Lays out the terminal grid and paints a captured [`Screen`].
 
+use std::sync::Arc;
+
 use gpui_kit::*;
 use koi_term::state::vte::ansi::{CursorShape, Rgb};
 use koi_term::{Cursor, GridSize, Screen, TextSpan};
@@ -35,6 +37,7 @@ impl Geometry {
 /// Everything painted in one frame, captured during prepaint.
 pub struct Frame {
     screen: Screen,
+    pictures: Vec<(Hitbox, Arc<RenderImage>)>,
     geometry: Geometry,
     font: CodeFont,
     focused: bool,
@@ -58,7 +61,12 @@ pub fn grid(view: Entity<TerminalView>) -> Canvas<Frame> {
 
 impl TerminalView {
     /// Fits the grid to `bounds` and captures the screen to paint.
-    fn prepare_frame(&mut self, bounds: Bounds<Pixels>, window: &mut Window, cx: &App) -> Frame {
+    fn prepare_frame(
+        &mut self,
+        bounds: Bounds<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Frame {
         let code_font = code_font(cx);
         let text_system = window.text_system();
         let font_id = text_system.resolve_font(&font(code_font.family.clone()));
@@ -68,20 +76,34 @@ impl TerminalView {
         let cell = size(cell_width, (code_font.size * LINE_HEIGHT_SCALE).round());
         let fit =
             |available: Pixels, step: Pixels| ((available - PADDING * 2.) / step).floor().max(1.);
-        self.session.resize(GridSize {
+        let resized = self.session.resize(GridSize {
             columns: fit(bounds.size.width, cell.width) as u16,
             lines: fit(bounds.size.height, cell.height) as u16,
-            cell_width: f32::from(cell.width) as u16,
-            cell_height: f32::from(cell.height) as u16,
+            cell_width: (f32::from(cell.width) * window.scale_factor()).round() as u16,
+            cell_height: (f32::from(cell.height) * window.scale_factor()).round() as u16,
         });
+        if resized && !self.pictures.is_empty() {
+            self.begin_picture_resize(cx);
+        }
 
         let geometry = Geometry {
             origin: bounds.origin + point(PADDING, PADDING),
             cell,
         };
         self.geometry = Some(geometry);
+        let term = self.session.term();
+        let pictures = if term.grid().display_offset() == 0 {
+            self.pictures
+                .iter()
+                .filter_map(|picture| picture.drawable(geometry))
+                .map(|(area, image)| (window.insert_hitbox(area, HitboxBehavior::Normal), image))
+                .collect()
+        } else {
+            Vec::new()
+        };
         Frame {
-            screen: Screen::capture(&self.session.term(), &self.palette),
+            screen: Screen::capture(&term, &self.palette),
+            pictures,
             geometry,
             font: code_font,
             focused: self.focus.is_focused(window),
@@ -99,6 +121,11 @@ fn paint_frame(bounds: Bounds<Pixels>, frame: &Frame, window: &mut Window, cx: &
     }
     for span in &screen.spans {
         paint_text(span, span.style.color, frame, window, cx);
+    }
+    for (hitbox, image) in &frame.pictures {
+        window.set_cursor_style(CursorStyle::PointingHand, hitbox);
+        let fit = ObjectFit::Contain.get_bounds(hitbox.bounds, image.size(0));
+        let _ = window.paint_image(bounds, fit, Corners::default(), image.clone(), 0, false);
     }
     if let Some(cursor) = &screen.cursor {
         match &frame.marked_text {

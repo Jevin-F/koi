@@ -379,6 +379,11 @@ impl WorkspaceView {
         for (key, value) in PI_TERMINAL_ENV {
             command.env(key, value);
         }
+        // Codex checks this marker before sending PNG placements. Keep
+        // xterm-256color for the shell, including a Codex started by hand.
+        if program.is_none_or(|agent| Integration::for_agent(agent) == Some(Integration::Codex)) {
+            command.env("KITTY_WINDOW_ID", record.id.to_string());
+        }
         // Inherited by services that leave the terminal, so they can be found.
         command.env(SESSION_ENV, Tag::own(record.id).to_string());
         if self.status_watcher.is_some() && program.is_some() {

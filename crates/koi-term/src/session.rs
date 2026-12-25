@@ -12,13 +12,13 @@ use std::time::Instant;
 use alacritty_terminal::event::{Event, EventListener, WindowSize};
 use alacritty_terminal::grid::Dimensions;
 use alacritty_terminal::term::{Config, Term, TermMode};
-use alacritty_terminal::vte::ansi::Processor;
 use portable_pty::{ChildKiller, CommandBuilder, MasterPty, PtySize, native_pty_system};
 
+use crate::graphics::{Output, Picture};
 use crate::interrupt_hold::InterruptHold;
 use crate::output_watch::OutputWatch;
 use crate::program_status::{ProgramStatus, Scanner};
-use crate::{Palette, Signal};
+use crate::{CursorIcon, Palette, Signal};
 
 /// Lines of scrollback kept per session.
 const SCROLLBACK_LINES: usize = 10_000;
@@ -78,6 +78,10 @@ pub enum SessionEvent {
     Copy(String),
     /// The application reported its state with OSC 7501.
     ProgramStatus(ProgramStatus),
+    /// The current set of terminal images, replacing the previous set.
+    Pictures(Vec<Picture>),
+    /// The application changed the mouse pointer via OSC 22.
+    MouseCursor(CursorIcon),
     /// The process exited, with its exit code when known.
     Exited(Option<u32>),
 }
@@ -109,7 +113,13 @@ impl Shared {
     }
 
     fn push(&self, event: SessionEvent) {
-        self.events.lock().expect("event lock poisoned").push(event);
+        let mut events = self.events.lock().expect("event lock poisoned");
+        if matches!(event, SessionEvent::Pictures(_)) {
+            // Resizing an image pane may produce many frames in one UI tick.
+            events.retain(|event| !matches!(event, SessionEvent::Pictures(_)));
+        }
+        events.push(event);
+        drop(events);
         self.signal.notify();
     }
 }
@@ -250,12 +260,12 @@ impl Session {
         self.shared.write(bytes);
     }
 
-    /// Resizes the terminal grid and the pseudo-terminal.
-    pub fn resize(&self, size: GridSize) {
+    /// Resizes the terminal grid and pseudo-terminal, returning whether the size changed.
+    pub fn resize(&self, size: GridSize) -> bool {
         {
             let mut current = self.shared.size.lock().expect("size lock poisoned");
             if *current == size {
-                return;
+                return false;
             }
             *current = size;
         }
@@ -264,6 +274,7 @@ impl Session {
         self.term().resize(size);
         // Fails only once the process has exited, when the size no longer matters.
         let _ = self.master.resize(size.into());
+        true
     }
 
     /// Raised whenever the screen changes or events are queued; closed after exit.
@@ -298,7 +309,7 @@ impl Drop for Session {
 }
 
 fn read_output(mut reader: Box<dyn Read + Send>, term: &Mutex<Terminal>, shared: &Shared) {
-    let mut parser: Processor = Processor::new();
+    let mut parser = Output::default();
     let mut scanner = Scanner::default();
     let mut buffer = vec![0; READ_BUFFER_SIZE];
     loop {
@@ -313,9 +324,15 @@ fn read_output(mut reader: Box<dyn Read + Send>, term: &Mutex<Terminal>, shared:
                     shared.push(SessionEvent::ProgramStatus(status));
                 });
                 let mut term = term.lock().expect("terminal lock poisoned");
-                parser.advance(&mut *term, &buffer[..count]);
+                let pictures = parser.advance(&mut *term, &buffer[..count]);
                 let reading_input = term.mode().contains(TermMode::BRACKETED_PASTE);
                 drop(term);
+                if let Some(icon) = parser.cursor.take() {
+                    shared.push(SessionEvent::MouseCursor(icon));
+                }
+                if let Some(pictures) = pictures {
+                    shared.push(SessionEvent::Pictures(pictures));
+                }
                 shared.hold().after_output(program_gone, reading_input, now);
                 shared.signal.notify();
             }

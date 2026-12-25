@@ -3,8 +3,8 @@
 use alacritty_terminal::event::EventListener;
 use alacritty_terminal::grid::Dimensions;
 use alacritty_terminal::index::{Column, Line};
-use alacritty_terminal::term::Term;
 use alacritty_terminal::term::cell::Flags;
+use alacritty_terminal::term::{Term, TermMode};
 
 /// The nearest line above the cursor with readable text, without the
 /// borders and padding that TUIs draw around it.
@@ -34,6 +34,23 @@ fn row_text<T: EventListener>(term: &Term<T>, line: i32) -> String {
 const PROMPT_MARKERS: [char; 3] = ['>', '›', '❯'];
 /// Most rows a wrapped input is looked for in, above the cursor.
 const MAX_INPUT_ROWS: i32 = 12;
+
+/// Row of the active Codex composer, including when the prompt wraps.
+/// A shell showing a similar prompt must keep its normal paste behavior.
+pub fn codex_prompt<T: EventListener>(term: &Term<T>) -> Option<usize> {
+    if !term
+        .mode()
+        .contains(TermMode::ALT_SCREEN | TermMode::BRACKETED_PASTE)
+    {
+        return None;
+    }
+    let grid = term.grid();
+    let cursor = grid.cursor.point.line.0;
+    ((cursor - MAX_INPUT_ROWS).max(0)..=cursor)
+        .rev()
+        .find(|&row| grid[Line(row)][Column(0)].c == '›')
+        .map(|row| row as usize)
+}
 
 /// The input at the cursor before Enter is sent to a terminal application.
 /// An input the application wrapped over several rows, under a line that
@@ -119,6 +136,14 @@ mod tests {
     #[test]
     fn nothing_above_the_cursor() {
         assert_eq!(recent_line(&term("$ ")), None);
+    }
+
+    #[test]
+    fn identifies_the_composer_but_not_a_shell_or_a_past_prompt() {
+        let input = "\x1b[?1049h\x1b[?2004h\r\n› [Image #1]\r\n  continued";
+        assert_eq!(codex_prompt(&term(input)), Some(1));
+        assert_eq!(codex_prompt(&term("\x1b[?2004h› ")), None);
+        assert_eq!(codex_prompt(&term(&format!("{input}\x1b[?1049l"))), None);
     }
 
     #[test]

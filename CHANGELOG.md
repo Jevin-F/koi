@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Added
+
+- Click an image link in Codex to preview it in the side pane. Command-click
+  the link to open the original image in its default macOS app.
+- Paste screenshots and drop image files into Codex. Click a thumbnail in
+  the prompt or the conversation to enlarge it.
+- Web links in mouse-enabled terminals open in the browser with a click.
+
 ### Changed
 
 - The main window also opens where it was last placed, as long as that
@@ -10,6 +18,14 @@
   there are more than twelve projects.
 - A collapsed project shows a status dot next to its session count when an
   agent is running in it, colored by the agent that most needs attention.
+
+### Fixed
+
+- The mouse pointer changes over links, preview tabs and their close
+  buttons in Codex. The prompt keeps its text cursor.
+- Command-C copies the selection highlighted by Codex. Shift-drag still
+  selects text directly in the terminal.
+- Images in Codex follow the text when scrolling or resizing the terminal.
 
 ## 0.1.4
 

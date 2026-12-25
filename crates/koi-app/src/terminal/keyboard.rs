@@ -31,11 +31,24 @@ impl TerminalView {
         if produces_text && !held.control && !held.alt {
             return;
         }
+        if held.control
+            && !held.alt
+            && !held.shift
+            && keystroke.key == "v"
+            && koi_term::codex_prompt(&self.session.term()).is_some()
+            && let Some(item) = cx.read_from_clipboard()
+            && matches!(item.entries(), [ClipboardEntry::Image(_)])
+        {
+            self.paste_image(item, cx);
+            cx.stop_propagation();
+            return;
+        }
         if let Some(bytes) = encode_key(&keystroke.key, term_modifiers(&held), self.mode()) {
             let submitted = (keystroke.key == "enter" && held == Modifiers::none())
                 .then(|| submitted_line(&self.session.term()));
             self.send_input(&bytes, cx);
             if let Some(prompt) = submitted {
+                self.attachments.clear();
                 self.session.submit();
                 cx.emit(TerminalEvent::Submitted(prompt));
             }
