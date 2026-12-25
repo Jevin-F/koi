@@ -39,9 +39,9 @@ if [ "$format" = dmg ]; then
     ditto "$app" "$staging/Koi.app"
     ln -s /Applications "$staging/Applications"
     python3 scripts/finder_layout.py "$staging/.DS_Store"
-    hdiutil makehybrid -o "$scratch/image" -hfs -iso \
-        -hfs-volume-name "$volume" -iso-volume-name KOI "$staging"
-    hdiutil convert "$scratch/image.iso" -format UDZO -ov -o "$package"
+    # Hybrid images add Finder metadata that breaks strict signature checks.
+    hdiutil create -volname "$volume" -fs HFS+ -format UDZO \
+        -srcfolder "$staging" -ov "$package"
     if [ -n "${KOI_SIGN_IDENTITY:-}" ]; then
         codesign --force --timestamp --sign "$KOI_SIGN_IDENTITY" "$package"
         codesign --verify "$package"
